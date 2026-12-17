@@ -17,6 +17,9 @@ enum Side { case left, right }
 @MainActor @Observable
 final class Board {
     var groups: [ProjectGroup] = []
+    var steps: [String: Steps] = [:]
+    var hook = HookSettings.State.on
+    var hookError: String?
     var showIdle: Set<String> = []
 
     // Tabs: how far each sticks out (0…1), which edge it is placed for, and the end tab's x.
@@ -152,9 +155,57 @@ final class Board {
     // MARK: Sessions
 
     func reload() {
-        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/sessions")
-        let g = group(SessionReader.read(folder: folder))
+        let folder = Board.home.appendingPathComponent(".claude/sessions")
+        let sessions = SessionReader.read(folder: folder)
+        let g = group(sessions)
         if g != groups { groups = g }
+        var st: [String: Steps] = [:]
+        for s in sessions { st[s.sessionId] = StepStore.read(s.sessionId) }
+        if st != steps { steps = st }
+        if let s = try? readSettings() {
+            let h = HookSettings.state(s, hookPath: Board.hookPath.path,
+                                       hookExists: FileManager.default.isExecutableFile(atPath: Board.hookPath.path))
+            if h != hook { hook = h }
+        }
+    }
+
+    // MARK: The steps hook in Claude's settings
+
+    static let home = FileManager.default.homeDirectoryForCurrentUser
+    static let settingsURL = home.appendingPathComponent(".claude/settings.json")
+    /// The hook program ships beside the app's own program.
+    static var hookPath: URL {
+        Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("agentboard-hook")
+    }
+
+    /// Claude's settings; an empty set if the file doesn't exist yet. Throws if it can't be read.
+    private func readSettings() throws -> [String: Any] {
+        guard FileManager.default.fileExists(atPath: Board.settingsURL.path) else { return [:] }
+        let data = try Data(contentsOf: Board.settingsURL)
+        guard let s = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return s
+    }
+
+    /// Adds or removes the hook, keeping the rest of the settings. A copy of the original file
+    /// is kept beside it the first time. Says so on the panel if anything goes wrong.
+    func setHook(on: Bool) {
+        do {
+            let s = try readSettings()
+            let fm = FileManager.default, backup = Board.settingsURL.appendingPathExtension("agentboard-backup")
+            if fm.fileExists(atPath: Board.settingsURL.path), !fm.fileExists(atPath: backup.path) {
+                try fm.copyItem(at: Board.settingsURL, to: backup)
+            }
+            let new = on ? HookSettings.adding(s, hookPath: Board.hookPath.path) : HookSettings.removing(s)
+            try fm.createDirectory(at: Board.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: new, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                .write(to: Board.settingsURL, options: .atomic)
+            hookError = nil
+        } catch {
+            hookError = "Couldn't change Claude's settings. Nothing was changed."
+        }
+        reload()
     }
 }
 #endif

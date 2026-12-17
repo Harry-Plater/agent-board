@@ -29,7 +29,10 @@ struct BoardView: View {
         .padding(Size.margin)
         .frame(width: Size.panelW + 2 * Size.margin, height: Size.panelH + 2 * Size.margin, alignment: .topLeading)
         .gesture(drag)
-        .contextMenu { Button("Quit Agent Board") { NSApp.terminate(nil) } }
+        .contextMenu {
+            if board.hook != .off { Button("Turn off steps") { board.setHook(on: false) } }
+            Button("Quit Agent Board") { NSApp.terminate(nil) }
+        }
     }
 
     /// Drags from anywhere. Uses the mouse's screen position because the window itself moves.
@@ -123,6 +126,7 @@ struct PanelBody: View {
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.never)
+            footer
         }
         .foregroundStyle(Color.ink)
         .font(.system(size: 12))
@@ -132,7 +136,7 @@ struct PanelBody: View {
         Label(g.name, systemImage: "folder")
             .font(.system(size: 11)).foregroundStyle(Color.muted)
             .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
-        ForEach(g.working) { Row(session: $0) }
+        ForEach(g.working) { Row(session: $0, steps: board.steps[$0.sessionId]) }
         if !g.idle.isEmpty {
             let open = board.showIdle.contains(g.name)
             Button {
@@ -144,7 +148,26 @@ struct PanelBody: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 10).padding(.vertical, 4)
-            if open { ForEach(g.idle) { Row(session: $0).transition(.opacity) } }
+            if open { ForEach(g.idle) { Row(session: $0, steps: board.steps[$0.sessionId]).transition(.opacity) } }
+        }
+    }
+
+    /// Switching steps on, or back on if the hook stopped working. Hidden while it works.
+    @ViewBuilder private var footer: some View {
+        if board.hook != .on || board.hookError != nil {
+            Rectangle().fill(Color.rule).frame(height: 0.5)
+            HStack(spacing: 4) {
+                if let e = board.hookError {
+                    Text(e).foregroundStyle(Color.soft)
+                } else {
+                    if board.hook == .broken { Text("Steps paused ·").foregroundStyle(Color.muted) }
+                    Button(board.hook == .off ? "Turn on steps" : "Turn back on") { board.setHook(on: true) }
+                        .buttonStyle(.plain).foregroundStyle(Color.link)
+                }
+                Spacer()
+            }
+            .font(.system(size: 11))
+            .padding(.horizontal, 10).frame(minHeight: 28)
         }
     }
 }
@@ -152,11 +175,11 @@ struct PanelBody: View {
 /// One session: its name (opens it), what it's doing, and its little figure on a track.
 struct Row: View {
     let session: Session
+    let steps: Steps?
     @State private var hover = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 1) {
                 Button { NSWorkspace.shared.open(session.openURL) } label: {
                     Text(session.name).lineLimit(1).truncationMode(.tail)
                         .foregroundStyle(hover ? Color.link : Color.ink)
@@ -165,44 +188,71 @@ struct Row: View {
                 .buttonStyle(.plain)
                 .onHover { hover = $0 }
                 .help("Open \(session.name) in Claude")
-                Text(session.busy ? "Working" : "Idle").font(.system(size: 11)).foregroundStyle(Color.soft)
-            }
-            .frame(width: 120, alignment: .leading)
-            Track(busy: session.busy, seed: session.sessionId.hashValue)
+                if session.busy, let step = steps?.current {
+                    Text(step).lineLimit(1).truncationMode(.tail)
+                }
+                HStack {
+                    Text(session.busy ? steps?.action ?? "Working" : "Idle")
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer()
+                    if let s = steps, !s.plan.isEmpty { Text("\(s.done) of \(s.plan.count)").monospacedDigit() }
+                }
+                .font(.system(size: 11)).foregroundStyle(Color.muted)
+                Track(busy: session.busy, seed: session.sessionId.hashValue,
+                      done: steps?.done ?? 0, total: steps?.plan.count ?? 0)
+                    .padding(.top, 3)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 5)
     }
 }
 
-/// A dashed line with a figure. Busy figures bob and wander along it; idle ones stand still at the start.
-/// shortcut: busy figures wander at random until piece 2 adds each session's real progress.
+/// A dashed line with a figure. With a task list, the line has a tick per step, fills up to the
+/// steps done and the figure stands there. Without one, a busy figure wanders. Idle ones stay still.
 struct Track: View {
     let busy: Bool
     let seed: Int
+    let done: Int
+    let total: Int
+    private var planned: Bool { total > 0 }
+    private var progress: Double { Double(done) / Double(max(total, 1)) }
     @State private var at = 0.05
     @State private var up = false
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottomLeading) {
-                Path { p in p.move(to: CGPoint(x: 0, y: geo.size.height)); p.addLine(to: CGPoint(x: geo.size.width, y: geo.size.height)) }
+                let w = geo.size.width, h = geo.size.height
+                Path { p in p.move(to: CGPoint(x: 0, y: h)); p.addLine(to: CGPoint(x: w, y: h)) }
                     .stroke(Color.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                if planned {
+                    // Same mapping as the figure's middle, so it stands exactly on the tick.
+                    let x = { (f: Double) in 7 + f * (w - 14) }
+                    Rectangle().fill(Color.mint).frame(width: x(progress), height: 1).offset(y: -0.5)
+                    ForEach(1..<total, id: \.self) { i in
+                        Rectangle().fill(i <= done ? Color.mint : Color.line)
+                            .frame(width: 1, height: 6).offset(x: x(Double(i) / Double(total)), y: 2)
+                    }
+                }
                 Figure()
                     .foregroundStyle(busy ? Color.mint : Color.line)
                     .offset(x: 2 + at * (geo.size.width - 14), y: up ? -3 : 0)
             }
         }
         .frame(height: 16)
-        .task(id: busy) {
-            guard busy else { at = 0.05; up = false; return }
+        .task(id: "\(busy) \(done) \(total)") {
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let spring: Animation? = reduce ? nil : .spring(response: 0.6 / Motion.speed, dampingFraction: 1)
+            if planned { withAnimation(spring) { at = progress } }
+            guard busy else { if !planned { at = 0.05 }; up = false; return }
             if !reduce { withAnimation(.easeOut(duration: 0.45).repeatForever()) { up = true } }
+            guard !planned else { return }
             var rng = SystemRandomNumberGenerator()
             at = Double(abs(seed) % 70) / 100 + 0.1
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2.2))
                 let next = Double.random(in: 0.1...0.95, using: &rng)
-                withAnimation(reduce ? nil : .spring(response: 0.6 / Motion.speed, dampingFraction: 1)) { at = next }
+                withAnimation(spring) { at = next }
             }
         }
     }
