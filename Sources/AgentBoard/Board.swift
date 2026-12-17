@@ -28,6 +28,9 @@ final class Board {
     @ObservationIgnored private var lastPRCheck = Date.distantPast
     @ObservationIgnored private var checkingPRs = false
     @ObservationIgnored private var sessions: [Session] = []
+    var phoneError: String?
+    @ObservationIgnored private var lastFeed: PhoneFeed.Feed?
+    @ObservationIgnored private var lastUpload = Date.distantPast
     @ObservationIgnored private var announced: Set<String> = []
     var showIdle: Set<String> = []
 
@@ -181,6 +184,7 @@ final class Board {
         if g != groups { groups = g }
         for s in sessions { if let q = st[s.sessionId]?.question { askAbout(s, q) } }
         if Date().timeIntervalSince(lastPRCheck) > 30 { checkPRs() }
+        shareWithPhone()
         for q in r where !announced.contains(q.id) { announce(q, sessions: sessions) }
         // Forget answered ones, so the same question asked again notifies again.
         let live = Set(r.map(\.id)).union(sessions.compactMap { s in st[s.sessionId]?.question.map { s.sessionId + "|" + $0 } })
@@ -189,6 +193,42 @@ final class Board {
             let h = HookSettings.state(s, hookPath: Board.hookPath.path,
                                        hookExists: FileManager.default.isExecutableFile(atPath: Board.hookPath.path))
             if h != hook { hook = h }
+        }
+    }
+
+    // MARK: iPhone widget
+
+    /// The secret gist the iPhone widget reads. Sharing stops if this is removed.
+    var gistId: String? { UserDefaults.standard.string(forKey: "gistId") }
+    var sharing: Bool {
+        get { gistId != nil && !UserDefaults.standard.bool(forKey: "phoneOff") }
+        set { UserDefaults.standard.set(!newValue, forKey: "phoneOff"); phoneError = nil }
+    }
+
+    /// Uploads the status file when it changes (checked each minute), and at least every 5 minutes
+    /// so the widget can tell fresh from stale. Off the main thread, through gh.
+    private func shareWithPhone() {
+        guard sharing, let id = gistId, let gh = PullRequestWatch.gh else { return }
+        let since = Date().timeIntervalSince(lastUpload)
+        guard since > 60 else { return }
+        let inputs = sessions.map { s in
+            PhoneFeed.Input(session: s, steps: steps[s.sessionId],
+                            approval: requests.contains { $0.sessionId == s.sessionId },
+                            pr: prs[s.sessionId].map { ($0.pr.number, $0.pr.checks, $0.pr.url) })
+        }
+        let feed = PhoneFeed.build(inputs, now: Date())
+        if let last = lastFeed, last.items == feed.items, last.idle == feed.idle, since < 300 { return }
+        guard let body = try? PhoneFeed.gistPatch(feed) else { return }
+        lastUpload = Date()
+        Task.detached {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("agentboard-feed.json")
+            let ok = (try? body.write(to: file, options: .atomic)) != nil
+                && PullRequestWatch.run(gh, ["api", "-X", "PATCH", "gists/\(id)", "--input", file.path]) != nil
+            try? FileManager.default.removeItem(at: file)
+            await MainActor.run {
+                self.phoneError = ok ? nil : "Couldn't update the iPhone widget. Is gh signed in?"
+                if ok { self.lastFeed = feed }
+            }
         }
     }
 

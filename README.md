@@ -37,3 +37,9 @@ With steps on, the hook also catches Claude's approval requests. If the panel is
 Every 30 seconds the panel finds the branch each session's folder is on and asks GitHub, through the `gh` tool you're signed in with, for that repo's open pull requests. A session with an open pull request moves out of the idle list and shows "PR #12 · checks 3 of 5", "checks failed: test" or "ready to merge"; click it to open the pull request.
 
 Notifications come only when something needs you: checks that failed (a Vercel preview refused by Vercel's daily build limit doesn't count), a pull request that's ready while its session waits for your yes, and a merge.
+
+## iPhone widget
+
+Right-click → **Share with iPhone widget** (on once a gist is set up). Each minute the panel uploads a small status file to a secret GitHub gist through `gh`: session names, project, state (needs you, working, waiting on checks), current step, steps done, and pull request checks. Never commands, file contents, messages or approval details. A secret gist isn't listed anywhere, but anyone with its address can read it.
+
+Set the gist with `defaults write app.agentboard.panel gistId <id>`. The widget itself is made with Claude's iPhone widget builder and is not part of this repo.
