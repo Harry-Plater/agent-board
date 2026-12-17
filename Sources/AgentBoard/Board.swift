@@ -11,8 +11,7 @@ enum Size {
     static let edgeGap = 10.0         // gap from the screen edge when open
 }
 
-enum Side { case left, right, top, bottom }
-enum Tucked { case side, end }        // tucked into the side edge, or the top/bottom edge
+enum Side { case left, right }
 
 /// Everything that moves. Positions are global, top-left origin, in points.
 @MainActor @Observable
@@ -22,18 +21,14 @@ final class Board {
 
     // Tabs: how far each sticks out (0…1), which edge it is placed for, and the end tab's x.
     var sideOut = Spring(1)
-    var endOut = Spring(1)
-    var endX = Spring(14)
     var sideAt = Side.right
-    var endAt = Side.top
 
     @ObservationIgnored var x: Spring
     @ObservationIgnored var y: Spring
     @ObservationIgnored var openX: Double
     @ObservationIgnored var openY: Double
-    @ObservationIgnored var tucked: Tucked?
+    @ObservationIgnored var tucked = false
     @ObservationIgnored var hEdge = Side.right
-    @ObservationIgnored var vEdge = Side.top
     @ObservationIgnored var dragging = false
     @ObservationIgnored var onMove: (Double, Double) -> Void = { _, _ in }
     @ObservationIgnored private var timer: Timer?
@@ -48,9 +43,11 @@ final class Board {
         let d = UserDefaults.standard
         openX = d.object(forKey: "openX") as? Double ?? Double(s.maxX) - Size.panelW - Size.edgeGap
         openY = d.object(forKey: "openY") as? Double ?? Double(s.minY) + Size.edgeGap
+        // Keep a saved spot on screen, below the menu bar, even if the screens changed.
+        openX = min(max(openX, s.minX + Size.edgeGap), s.maxX - Size.panelW - Size.edgeGap)
+        openY = min(max(openY, s.minY + Size.edgeGap), s.maxY - Size.panelH - Size.edgeGap)
         x = Spring(openX); y = Spring(openY)
-        hEdge = edgeH(); vEdge = edgeV(); sideAt = hEdge; endAt = vEdge
-        endX = Spring(endLeft(hEdge))
+        hEdge = edgeH(); sideAt = hEdge
     }
 
     // MARK: Screens, in global top-left coordinates
@@ -68,24 +65,21 @@ final class Board {
     var visible: CGRect { Board.topLeftRect(screen.visibleFrame) }
 
     func edgeH() -> Side { x.x + Size.panelW / 2 > full.midX ? .right : .left }
-    func edgeV() -> Side { y.x + Size.panelH / 2 > full.midY ? .bottom : .top }
-    func endLeft(_ h: Side) -> Double { h == .right ? 14 : Size.panelW - Size.tabLong - 14 }
 
     // MARK: Moving
 
     /// Sends the panel to where it should be: its open spot, or tucked away.
     func settle(give: Bool) {
-        var tx = openX, ty = openY
-        if tucked == .side { tx = hEdge == .right ? full.maxX : full.minX - Size.panelW }
-        if tucked == .end { ty = vEdge == .top ? full.minY - Size.panelH : full.maxY }
-        x.aim(tx, give: give); y.aim(ty, give: give)
+        var tx = openX
+        if tucked { tx = hEdge == .right ? full.maxX : full.minX - Size.panelW }
+        x.aim(tx, give: give); y.aim(openY, give: give)
         x.tune(give: give); y.tune(give: give)
         run()
     }
 
-    func toggle(_ t: Tucked) {
-        tucked = tucked == t ? nil : t
-        settle(give: tucked == nil)   // give when opening, never when closing
+    func toggle() {
+        tucked.toggle()
+        settle(give: !tucked)   // give when opening, never when closing
         save()
     }
 
@@ -104,17 +98,14 @@ final class Board {
         last = now
         let rm = reduceMotion
         if !dragging { x.step(dt, reduceMotion: rm); y.step(dt, reduceMotion: rm) }
-        if tucked == nil { hEdge = edgeH(); vEdge = edgeV() }
+        if !tucked { hEdge = edgeH() }
 
         // A tab tucks in, swaps sides while hidden, then comes back out.
         if sideAt != hEdge && sideOut.x < 0.03 { sideAt = hEdge }
         sideOut.aim(sideAt == hEdge ? 1 : 0, give: sideAt == hEdge); sideOut.step(dt, reduceMotion: rm)
-        if endAt != vEdge && endOut.x < 0.03 { endAt = vEdge }
-        endOut.aim(endAt == vEdge ? 1 : 0, give: endAt == vEdge); endOut.step(dt, reduceMotion: rm)
-        endX.aim(endLeft(hEdge), give: true); endX.step(dt, reduceMotion: rm)
 
         onMove(x.x, y.x)
-        if !dragging && [x, y, sideOut, endOut, endX].allSatisfy(\.settled) {
+        if !dragging && [x, y, sideOut].allSatisfy(\.settled) {
             timer?.invalidate(); timer = nil
         }
     }
@@ -129,7 +120,7 @@ final class Board {
     }
 
     func dragMoved(to p: CGPoint) {
-        tucked = nil
+        tucked = false
         let v = visible
         x.x = soften(p.x - dragOffset.x, v.minX, v.maxX - Size.panelW, dimension: v.width)
         y.x = soften(p.y - dragOffset.y, v.minY, v.maxY - Size.panelH, dimension: v.height)

@@ -19,7 +19,6 @@ struct BoardView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             sideTab
-            endTab
             PanelBody(board: board)
                 .frame(width: Size.panelW, height: Size.panelH)
                 .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
@@ -47,18 +46,31 @@ struct BoardView: View {
     private var sideTab: some View {
         let o = max(0, board.sideOut.x) * Size.tab, onLeft = board.sideAt == .right
         return Tab(vertical: true, radii: onLeft ? .init(topLeading: 8, bottomLeading: 8) : .init(bottomTrailing: 8, topTrailing: 8),
-                   padding: onLeft ? .trailing : .leading, label: "Slide into the side") { board.toggle(.side) }
+                   padding: onLeft ? .trailing : .leading, label: board.tucked ? "Bring the board back" : "Slide into the side") { board.toggle() }
             .frame(width: Size.tab + Size.overlap, height: Size.tabLong)
+            .overlay(alignment: onLeft ? .topTrailing : .topLeading) { Fillet(onLeft: onLeft, top: true).offset(x: onLeft ? -Size.overlap : Size.overlap, y: -Fillet.r) }
+            .overlay(alignment: onLeft ? .bottomTrailing : .bottomLeading) { Fillet(onLeft: onLeft, top: false).offset(x: onLeft ? -Size.overlap : Size.overlap, y: Fillet.r) }
             .offset(x: onLeft ? -o : Size.panelW - Size.tab - Size.overlap + o, y: 40)
     }
+}
 
-    private var endTab: some View {
-        let o = max(0, board.endOut.x) * Size.tab, below = board.endAt == .top
-        return Tab(vertical: false, radii: below ? .init(bottomLeading: 8, bottomTrailing: 8) : .init(topLeading: 8, topTrailing: 8),
-                   padding: below ? .top : .bottom, label: below ? "Slide up" : "Slide down") { board.toggle(.end) }
-            .frame(width: Size.tabLong, height: Size.tab + Size.overlap)
-            .offset(x: board.endX.x, y: below ? Size.panelH - Size.tab - Size.overlap + o : -o)
+/// The small inward curve where a tab meets the panel, so the two read as one shape.
+struct Fillet: View {
+    static let r = 2.0
+    let onLeft: Bool, top: Bool
+
+    var body: some View {
+        Path { p in
+            let r = Fillet.r
+            p.addRect(CGRect(x: 0, y: 0, width: r, height: r))
+            // The curve's centre sits out on the tab side, away from the panel.
+            let c = CGPoint(x: onLeft ? 0 : r, y: top ? 0 : r)
+            p.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+        }
+        .fill(Color.panel, style: FillStyle(eoFill: true))
+        .frame(width: Fillet.r, height: Fillet.r)
     }
+
 }
 
 /// A tab with six dots. Same colour as the panel, so the two look like one piece.
