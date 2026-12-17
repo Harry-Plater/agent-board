@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds "Agent Board.app" in the repo folder.
+# Builds "Agent Board.app" and installs it in /Applications.
 set -e
 cd "$(dirname "$0")/.."
 swift build -c release --product AgentBoard
@@ -22,4 +22,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 codesign --force --sign - "$APP" >/dev/null
-echo "Built $APP"
+# Lives in Applications, so open at login and the steps hook keep pointing at the same place.
+rm -rf "/Applications/$APP"
+mv "$APP" "/Applications/$APP"
+echo "Installed /Applications/$APP"

@@ -5,10 +5,10 @@ A small floating panel for the Mac that shows every Claude Code session, what it
 ## Run it
 
 ```bash
-./scripts/build-app.sh && open "Agent Board.app"
+./scripts/build-app.sh && open "/Applications/Agent Board.app"
 ```
 
-Right-click the panel to quit. Tests: `./scripts/test.sh`.
+This installs it in Applications. It opens at login (right-click → **Open at login** to turn that off). Right-click the panel to quit. Tests: `./scripts/test.sh`.
 
 ## What it reads
 
@@ -31,3 +31,9 @@ With steps on, the hook also catches Claude's approval requests. If the panel is
 - A session showing a question card (choices, or a plan to approve) moves to the top as "Waiting for you", with a card and a notification. Those can only be answered in the session, so the card's button opens it.
 - A session whose last message ends with a question ("Shall I merge it?") shows as "Waiting for your reply" with that question, until you answer in the session.
 - If you don't answer within 30 seconds, or the panel isn't running, the request goes to the session's normal prompt as usual.
+
+## Pull requests
+
+Every 30 seconds the panel finds the branch each session's folder is on and asks GitHub, through the `gh` tool you're signed in with, for that repo's open pull requests. A session with an open pull request moves out of the idle list and shows "PR #12 · checks 3 of 5", "checks failed: test" or "ready to merge"; click it to open the pull request.
+
+Notifications come only when something needs you: checks that failed (a Vercel preview refused by Vercel's daily build limit doesn't count), a pull request that's ready while its session waits for your yes, and a merge.

@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import ServiceManagement
 import SwiftUI
 import UserNotifications
 
@@ -41,6 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         board.reload()
         panel.orderFrontRegardless()
         UNUserNotificationCenter.current().delegate = self
+        // Open at login is on by default: turned on once, the first time. Right-click turns it off.
+        if !UserDefaults.standard.bool(forKey: "loginSet") {
+            UserDefaults.standard.set(true, forKey: "loginSet")
+            board.setOpenAtLogin(true)
+        }
 
         // shortcut: polls the session files every second; switch to file events if it ever shows in Activity Monitor.
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
