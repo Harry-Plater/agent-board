@@ -209,11 +209,11 @@ struct Row: View {
                 if session.busy, let step = steps?.current {
                     Text(step).lineLimit(1).truncationMode(.tail)
                 }
-                HStack {
-                    if waitingReply, let q = steps?.reply {
+                if waitingReply, let q = steps?.reply {
                     Text(q).lineLimit(2).truncationMode(.tail)
                 }
-                Text(waitingReply ? "Waiting for your reply" : asking ? (steps?.question != nil ? "Waiting for you" : "Needs approval") : session.busy ? steps?.action ?? "Working" : "Idle")
+                HStack {
+                    Text(waitingReply ? "Waiting for your reply" : asking ? (steps?.question != nil ? "Waiting for you" : "Needs approval") : session.busy ? steps?.action ?? "Working" : "Idle")
                         .lineLimit(1).truncationMode(.tail)
                     Spacer()
                     if let s = steps, !s.plan.isEmpty { Text("\(s.done) of \(s.plan.count)").monospacedDigit() }
