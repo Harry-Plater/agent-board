@@ -134,6 +134,7 @@ class Explorer {
     eye(-.3); eye(2.4);
     if (f === "sad") { seg(c, [[-1.4, -.6], [.3, -1.4]], DARK, .6); seg(c, [[3.4, -.6], [1.9, -1.4]], DARK, .6); }
     if (f === "panic") oval(c, 1.1, 2.4, .95, 1.15 + sin(t * 15) * .25, DARK);
+    else if (f === "shout") oval(c, 1.1, 2.2, .9, .8 + abs(sin(t * 7)) * .35, DARK);
     else if (f === "happy") { c.beginPath(); c.arc(1.1, 1.5, 1.3, 0, PI); c.fillStyle = DARK; c.fill(); }
     else if (f === "tired") { oval(c, 1.2, 2.2, .8, .6 + abs(sin(t * 3)) * .5, DARK); }
     else if (f === "sad") { c.beginPath(); c.arc(1.1, 3.1, 1, PI * 1.15, PI * 1.85); c.strokeStyle = DARK; c.lineWidth = .7; c.stroke(); }
@@ -462,10 +463,26 @@ class Camp {
 /* ---------- what the app calls ---------- */
 const pen = new Pen(), trips = new Map(), camp = new Camp();
 /* Peeps out beside the tab when the panel is tucked away and someone needs an answer. 34 x 46. */
+/* Beside the tab while the board is tucked away: a friend of the explorers, hopping, waving one arm
+   overhead and beckoning with the other, calling you over to help. 76 x 58, the tab on his "right" side. */
 const lookout = {
-  ex: null, t: 0,
-  step(dt) { if (!this.ex) return; const t = this.t += dt; this.ex.to({ x: 17, y: 34 - 5 * abs(sin(t * 8)), rot: sin(t * 8) * .12, s: 1.35, pose: P.wave(t), rate: 30, stiff: 34 }, dt); },
-  draw(c) { if (this.ex) this.ex.draw(c, this.t); },
+  ex: null, t: 0, right: true,
+  step(dt) {
+    if (!this.ex) return; const t = this.t += dt, d = this.right ? 1 : -1, hop = abs(sin(t * 7)) * 3.5;
+    this.ex.to({ x: this.right ? 54 : 22, y: 45 - hop, dir: d, s: 1.45, rate: 30, stiff: 34,
+      pose: [.08, 1.85 + sin(t * 6) * .1, 2.3 + sin(t * 6) * .6, PI + .45 + .3 * sin(t * 14), PI + .15 + .8 * sin(t * 14), .25 - hop * .04, -.05, -.2 + hop * .04, -.1, .12] }, dt);
+  },
+  draw(c) {
+    const e = this.ex, t = this.t; if (!e) return; e.draw(c, t);
+    // "Over here!" pops out once he's arrived (contents after the container), with a little give.
+    const u = clamp((t - .25) / .35), k = u <= 0 ? 0 : 1 + 2.4 * (u - 1) ** 3 + 1.4 * (u - 1) ** 2, text = "Over here!";
+    if (k <= 0) return;
+    // Kept inside the 76-wide picture, growing from the tail, which points down at his head.
+    c.font = "600 9px -apple-system, system-ui, sans-serif"; const tw = c.measureText(text).width + 9, x = this.right ? e.headX - 2 : e.headX + 2, left = this.right ? 2 - x : 74 - tw - x;
+    c.save(); c.translate(x, 17); c.rotate(sin(t * 7) * .04); c.scale(k, k); c.fillStyle = ORANGE;
+    c.beginPath(); c.roundRect(left, -19, tw, 13, 4.5); c.fill(); poly(c, [[-4, -7], [3, -7], [0, -1]], ORANGE);
+    c.fillStyle = "#412402"; c.textBaseline = "middle"; c.fillText(text, left + 4.5, -12.1); c.restore();
+  },
 };
 var Scenes = {
   gears: Object.keys(worlds),
@@ -479,7 +496,8 @@ var Scenes = {
   },
   tick(dt) { trips.forEach(s => s.n && s.step(dt)); camp.step(dt); lookout.step(dt); },
   /* The world of whoever needs you most, or null when nobody does. */
-  lookout(gear) { if (!gear) lookout.ex = null; else if (lookout.ex?.gear !== gear) { lookout.ex = new Explorer(gear); lookout.ex.col = ORANGE; lookout.ex.face = "panic"; } },
+  /* The world of whoever needs you most (he dresses for it), or null when nobody does; right: the tab is to his right. */
+  lookout(gear, right = true) { lookout.right = right; if (!gear) lookout.ex = null; else if (lookout.ex?.gear !== gear) { lookout.ex = new Explorer(gear); lookout.ex.face = "shout"; lookout.t = 0; } },
   /* The face he pulls while the pointer is on a button: "allow", "deny" or null. */
   mood(id, m) { const s = trips.get(id); if (s) s.mood = m; },
   /* What was clicked, so he knows how to feel about it. */

@@ -8,7 +8,7 @@ import ServiceManagement
 /// Sizes, in points. Matches the prototype.
 enum Size {
     static let panelW = 300.0, panelH = 520.0
-    static let margin = 34.0          // room around the panel for tabs and shadow
+    static let margin = 78.0          // room around the panel for tabs and shadow
     static let tab = 20.0, tabLong = 44.0, overlap = 10.0
     static let edgeGap = 10.0         // gap from the screen edge when open
 }
@@ -217,7 +217,7 @@ final class Board {
              "state": needsYou(s) ? "ask" : s.busy ? "work" : "still"]
         }, idle: idle.map { ["id": $0.sessionId, "gear": gear($0)] })
         let first = working.first(where: needsYou)
-        SceneEngine.shared.lookout(first.map(gear))
+        SceneEngine.shared.lookout(first.map(gear), tabOnRight: sideAt == .right)
         if (first != nil) != someoneWaiting { someoneWaiting = first != nil; showScenes() }
     }
 
@@ -426,6 +426,7 @@ final class Board {
     }
 
     func bringOut() { if tucked { toggle() } }
+    func tuckAway() { if !tucked && !dragging { toggle() } }
 
     // MARK: The steps hook in Claude's settings
 
