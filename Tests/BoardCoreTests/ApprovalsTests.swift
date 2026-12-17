@@ -79,19 +79,57 @@ private func askAndAnswer(_ a: ApprovalAnswer?, event: [String: Any] = request()
     let s = HookSettings.adding([:], hookPath: path)
     let group = ((s["hooks"] as! [String: Any])["PermissionRequest"] as! [[String: Any]])[0]
     let handler = (group["hooks"] as! [[String: Any]])[0]
-    #expect(handler["async"] == nil && handler["timeout"] as? Int == 40)
+    #expect(handler["async"] == nil && handler["timeout"] as? Int == 600)
     // A hook switched on before approvals existed shows as needing "Turn back on".
     var old = s; var hooks = old["hooks"] as! [String: Any]; hooks["PermissionRequest"] = nil; old["hooks"] = hooks
     #expect(HookSettings.state(old, hookPath: path, hookExists: true) == .broken)
 }
 
-@Test func questionCardsAreNeverHeldOnThePanel() {
+@Test func plansAreNeverHeldOnThePanel() {
     let dir = tempDir()
     defer { try? FileManager.default.removeItem(at: dir) }
     Approvals.touchHeartbeat(in: dir)
-    for tool in ["AskUserQuestion", "ExitPlanMode"] {
-        var e = request(); e["tool_name"] = tool
-        #expect(Approvals.ask(e, in: dir, wait: 5) == nil)
+    var e = request(); e["tool_name"] = "ExitPlanMode"
+    #expect(Approvals.ask(e, in: dir, wait: 5) == nil)
+    e["tool_name"] = "AskUserQuestion"   // nothing to show: straight to the session
+    #expect(Approvals.ask(e, in: dir, wait: 5) == nil)
+}
+
+/// Shows a card with two questions, then does what the person does.
+private func askCard(_ person: @escaping @Sendable (String, URL) -> Void) -> [String: Any]? {
+    let dir = tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    Approvals.touchHeartbeat(in: dir)
+    var e = request(); e["tool_name"] = "AskUserQuestion"
+    e["tool_input"] = ["questions": [["question": "Colour?", "header": "C", "options": [["label": "Red"], ["label": "Blue"]]],
+                                     ["question": "Sizes?", "header": "S", "options": [["label": "S"], ["label": "M"]], "multiSelect": true]]]
+    Thread {
+        var waited = 0
+        while Approvals.pending(in: dir).isEmpty && waited < 50 { Thread.sleep(forTimeInterval: 0.02); waited += 1 }
+        guard let r = Approvals.pending(in: dir).first else { return }
+        #expect(r.questions?.map(\.choices) == [["Red", "Blue"], ["S", "M"]] && r.questions?.map(\.several) == [false, true])
+        person(r.id, dir)
+    }.start()
+    return Approvals.ask(e, in: dir, wait: 2)
+}
+
+@Test func questionCardAnswersReachClaude() {
+    let input = decision(askCard { id, dir in try? Approvals.answer(id, ["Colour?": "Teal", "Sizes?": "S, M"], in: dir) })?["updatedInput"] as? [String: Any]
+    #expect(input?["answers"] as? [String: String] == ["Colour?": "Teal", "Sizes?": "S, M"])
+    #expect((input?["questions"] as? [Any])?.count == 2)   // Claude's own questions go back unchanged
+}
+
+@Test func openingTheSessionHandsTheCardBackAtOnce() {
+    let start = Date()
+    #expect(askCard { id, dir in try? Approvals.answer(id, nil, in: dir) } == nil)
+    #expect(Date().timeIntervalSince(start) < 1.5)
+}
+
+@Test func aCardWaitsWhileItIsBeingAnswered() {
+    let out = askCard { id, dir in
+        Thread.sleep(forTimeInterval: 1.4); Approvals.touch(id, in: dir)
+        Thread.sleep(forTimeInterval: 1.4)   // past the first wait
+        try? Approvals.answer(id, ["Colour?": "Red", "Sizes?": "M"], in: dir)
     }
-    #expect(Approvals.pending(in: dir).isEmpty)
+    #expect(decision(out)?["behavior"] as? String == "allow")
 }

@@ -97,10 +97,7 @@ struct ApprovalAsk: View {
         HStack {
             Text(request.tool.hasPrefix("mcp__") ? "Connector: " + request.tool : request.tool).lineLimit(1)
             Spacer()
-            TimelineView(.periodic(from: .now, by: 1)) { t in
-                Text("\(max(0, Int(Approvals.wait - t.date.timeIntervalSince(request.created))))s").monospacedDigit()
-                    .help("After this, the request goes back to the session's own prompt")
-            }
+            Countdown(from: request.created)
         }
         .font(.system(size: 11)).foregroundStyle(Color.sand).arrives(0)
         VStack(alignment: .leading, spacing: 4) {

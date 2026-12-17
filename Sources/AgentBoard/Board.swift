@@ -37,6 +37,9 @@ final class Board {
     /// Scenes only move while they can be seen: the panel is out, and not covered (a locked screen counts).
     @ObservationIgnored var onShow = true { didSet { showScenes() } }
     @ObservationIgnored var covered = false { didSet { showScenes() } }
+    /// Replies on their way: which question each was for, and when it was sent.
+    private var sent: [String: (id: String, at: Date)] = [:]
+    var replyError: String?
     @ObservationIgnored private var worlds: [String: String] = [:]
 
     // Tabs: how far each sticks out (0…1), which edge it is placed for, and the end tab's x.
@@ -183,6 +186,7 @@ final class Board {
         let r = Approvals.pending()
         if r != requests { requests = r }
         // A reply is only awaited while the session sits idle; once you answer, it's busy again.
+        checkSent(sessions)
         let replying = sessions.filter { !$0.busy && st[$0.sessionId]?.reply != nil }.map(\.sessionId)
         let waiting = Set(st.filter { $0.value.question != nil }.keys).union(r.map(\.sessionId)).union(replying)
             .union(prs.keys)   // a session with an open pull request isn't done yet
@@ -192,7 +196,7 @@ final class Board {
         for s in sessions { if let q = st[s.sessionId]?.question { askAbout(s, q) } }
         if Date().timeIntervalSince(lastPRCheck) > 30 { checkPRs() }
         shareWithPhone()
-        for q in r where !announced.contains(q.id) { announce(q, sessions: sessions) }
+        for q in r where q.questions == nil && !announced.contains(q.id) { announce(q, sessions: sessions) }
         // Forget answered ones, so the same question asked again notifies again.
         let live = Set(r.map(\.id)).union(sessions.compactMap { s in st[s.sessionId]?.question.map { s.sessionId + "|" + $0 } })
         announced = announced.filter { live.contains($0) || $0.hasPrefix("fail|") || $0.hasPrefix("ready|") }
@@ -222,7 +226,20 @@ final class Board {
     }
 
     /// Waiting for an approval, a question card or a reply.
-    func needsYou(_ s: Session) -> Bool { isAsking(s) || (!s.busy && steps[s.sessionId]?.reply != nil) }
+    func needsYou(_ s: Session) -> Bool { isAsking(s) || awaitingReply(s) }
+
+    /// Its turn ended on a question that hasn't been answered, here or in the session.
+    func awaitingReply(_ s: Session) -> Bool {
+        guard !s.busy, let st = steps[s.sessionId], st.reply != nil else { return false }
+        return st.replyId == nil || sent[s.sessionId]?.id != st.replyId
+    }
+
+    /// Which bubbles are open, so one opening or closing is animated.
+    var bubbles: [String] {
+        requests.map(\.id) + groups.flatMap(\.working).compactMap { s in
+            steps[s.sessionId]?.question ?? (awaitingReply(s) ? s.sessionId : nil)
+        }
+    }
 
     // MARK: iPhone widget
 
@@ -348,6 +365,45 @@ final class Board {
             hookError = nil
         } catch {
             hookError = "Couldn't send your answer. Answer it in the session instead."
+        }
+    }
+
+    /// Answers a question card, or hands it back to the session with nil. Only from the person's own click or typing.
+    func answer(_ r: ApprovalRequest, _ answers: [String: String]?) {
+        do {
+            try Approvals.answer(r.id, answers)
+            if answers != nil { SceneEngine.shared.answered(r.sessionId, "allow") }
+            requests.removeAll { $0.id == r.id }
+            replyError = nil
+        } catch {
+            replyError = "Couldn't send your answer. Answer it in the session instead."
+        }
+    }
+
+    /// Sends the person's click or typing to a session whose turn ended on a question.
+    func reply(_ text: String, to s: Session, _ replyId: String) {
+        do {
+            try Replies.send(text, to: replyId)
+            SceneEngine.shared.answered(s.sessionId, text == "Not yet" ? "deny" : "allow")
+            sent[s.sessionId] = (replyId, Date())
+            replyError = nil
+        } catch {
+            replyError = "Couldn't send your reply. Answer in the session instead."
+        }
+    }
+
+    /// Makes sure each reply arrived: the waiting hook collects it at once, and the session starts working.
+    /// If not, the question comes back with a message.
+    private func checkSent(_ sessions: [Session]) {
+        for (session, r) in sent {
+            let waited = Date().timeIntervalSince(r.at)
+            let s = sessions.first { $0.sessionId == session }
+            if s == nil || s?.busy == true || steps[session]?.replyId != r.id {
+                if !Replies.takeBack(r.id) { sent[session] = nil; continue }
+            } else if waited < 4 || (waited < 20 && !Replies.takeBack(r.id)) { continue }
+            _ = Replies.takeBack(r.id)   // never deliver it after saying it failed
+            sent[session] = nil
+            replyError = "Your reply to \(s?.name ?? "a session") didn't arrive. Answer in the session instead."
         }
     }
 

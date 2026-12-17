@@ -16,6 +16,8 @@ public struct Steps: Codable, Equatable, Sendable {
     public var question: String?
     /// The question a finished turn ended on ("Shall I merge it?"), waiting for a reply.
     public var reply: String?
+    /// Names that question while its hook is waiting, so an answer can only go to the question it was for.
+    public var replyId: String?
     public init(plan: [PlanItem] = [], action: String? = nil, question: String? = nil, reply: String? = nil) {
         self.plan = plan; self.action = action; self.question = question; self.reply = reply
     }
@@ -48,7 +50,7 @@ public enum StepHook {
         let last = message?.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             .last { !$0.isEmpty }
         guard let q = last?.trimmingCharacters(in: CharacterSet(charactersIn: "*_` ")), q.hasSuffix("?") else { return nil }
-        return short(q, 200)
+        return short(q, 400)
     }
 
     /// Tools that wait for the person to answer in the session.
@@ -135,13 +137,15 @@ public enum StepStore {
 
     /// Runs the hook: reads the event from stdin data, updates that session's file.
     /// Never throws: a broken hook must never get in a session's way.
-    public static func handle(_ data: Data, in folder: URL = folder) {
+    /// With `canReply`, a turn that ends on a question gets an id, returned so the hook can wait for the answer.
+    @discardableResult
+    public static func handle(_ data: Data, canReply: Bool = false, in folder: URL = folder) -> String? {
         guard let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let name = StepHook.fileName(event["session_id"] as? String) else { return }
+              let name = StepHook.fileName(event["session_id"] as? String) else { return nil }
         let file = folder.appendingPathComponent(name)
         if (event["hook_event_name"] as? String) == "SessionEnd" {
             try? FileManager.default.removeItem(at: file)
-            return
+            return nil
         }
         // Several hooks for one session can run at once (parallel tool calls): take turns.
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -149,8 +153,10 @@ public enum StepStore {
         if lock >= 0 { flock(lock, LOCK_EX) }
         defer { if lock >= 0 { close(lock) } }
         let old = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Steps.self, from: $0) } ?? Steps()
-        let new = StepHook.apply(event, to: old)
-        guard new != old || !FileManager.default.fileExists(atPath: file.path) else { return }
-        try? JSONEncoder().encode(new).write(to: file, options: .atomic)
+        var new = StepHook.apply(event, to: old)
+        new.replyId = canReply && new.reply != nil ? UUID().uuidString : nil
+        guard new != old || !FileManager.default.fileExists(atPath: file.path) else { return nil }
+        guard (try? JSONEncoder().encode(new).write(to: file, options: .atomic)) != nil else { return nil }
+        return new.replyId
     }
 }
