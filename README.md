@@ -13,3 +13,11 @@ Right-click the panel to quit. Tests: `./scripts/test.sh`.
 ## What it reads
 
 Each running Claude Code session writes `~/.claude/sessions/<pid>.json`. The panel reads those once a second, groups them by project (worktrees join their project) and shows which are working. It never reads the `.key` files beside them.
+
+## Steps and progress
+
+Click **Turn on steps** on the panel to add a small hook to `~/.claude/settings.json` (a copy of the original is kept as `settings.json.agentboard-backup`). Right-click → **Turn off steps** removes it again, leaving your other settings alone.
+
+The hook (`agentboard-hook`, inside the app) runs in the background on each tool call, at the end of each turn and when a session ends. It saves only the session's task-list steps and a short action such as "Editing Board.swift" to `~/Library/Application Support/AgentBoard/steps/`. It never saves file contents, commands or messages, and it never sends anything anywhere. If it ever stops working, sessions carry on as normal and the panel shows **Steps paused · Turn back on**.
+
+Progress is the share of a session's task list that is done. A session without a task list shows its figure walking, with no count.
