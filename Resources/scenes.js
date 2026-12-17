@@ -463,14 +463,17 @@ class Camp {
 /* ---------- what the app calls ---------- */
 const pen = new Pen(), trips = new Map(), camp = new Camp();
 /* Peeps out beside the tab when the panel is tucked away and someone needs an answer. 34 x 46. */
-/* Beside the tab while the board is tucked away: a friend of the explorers, hopping, waving one arm
-   overhead and beckoning with the other, calling you over to help. 76 x 58, the tab on his "right" side. */
+/* Beside the tab while the board is tucked away: a friend of the explorers leans out from behind the
+   screen's edge, holding on with one hand and waving you over with the other. 76 x 58, the edge on his
+   "right" side; his legs stay hidden past it. */
 const lookout = {
   ex: null, t: 0, right: true,
   step(dt) {
-    if (!this.ex) return; const t = this.t += dt, d = this.right ? 1 : -1, hop = abs(sin(t * 7)) * 3.5;
-    this.ex.to({ x: this.right ? 54 : 22, y: 45 - hop, dir: d, s: 1.45, rate: 30, stiff: 34,
-      pose: [.08, 1.85 + sin(t * 6) * .1, 2.3 + sin(t * 6) * .6, PI + .45 + .3 * sin(t * 14), PI + .15 + .8 * sin(t * 14), .25 - hop * .04, -.05, -.2 + hop * .04, -.1, .12] }, dt);
+    if (!this.ex) return; const t = this.t += dt, d = this.right ? 1 : -1, w = sin(t * 14);
+    // Slides out from the edge as he arrives, then sways as he waves.
+    const out = 1 - (1 - clamp(t / .5)) ** 3, lean = (.95 + sin(t * 3.5) * .06) * out;
+    this.ex.to({ x: this.right ? 84 - 13 * out : -8 + 13 * out, y: 47, rot: -d * lean, dir: -d, s: 1.6, rate: 30, stiff: 34, upright: .6,
+      pose: [-.1, PI + .9 + .45 * w, PI + .4 + .9 * w, -.7, -.35, .4, .2, .1, -.1, .2 + sin(t * 7) * .08] }, dt);
   },
   draw(c) {
     const e = this.ex, t = this.t; if (!e) return; e.draw(c, t);
@@ -478,7 +481,7 @@ const lookout = {
     const u = clamp((t - .25) / .35), k = u <= 0 ? 0 : 1 + 2.4 * (u - 1) ** 3 + 1.4 * (u - 1) ** 2, text = "Over here!";
     if (k <= 0) return;
     // Kept inside the 76-wide picture, growing from the tail, which points down at his head.
-    c.font = "600 9px -apple-system, system-ui, sans-serif"; const tw = c.measureText(text).width + 9, x = this.right ? e.headX - 2 : e.headX + 2, left = this.right ? 2 - x : 74 - tw - x;
+    c.font = "600 9px -apple-system, system-ui, sans-serif"; const tw = c.measureText(text).width + 9, x = this.right ? min(e.headX - 2, tw - 6) : max(e.headX + 2, 82 - tw), left = this.right ? 2 - x : 74 - tw - x;
     c.save(); c.translate(x, 17); c.rotate(sin(t * 7) * .04); c.scale(k, k); c.fillStyle = ORANGE;
     c.beginPath(); c.roundRect(left, -19, tw, 13, 4.5); c.fill(); poly(c, [[-4, -7], [3, -7], [0, -1]], ORANGE);
     c.fillStyle = "#412402"; c.textBaseline = "middle"; c.fillText(text, left + 4.5, -12.1); c.restore();
