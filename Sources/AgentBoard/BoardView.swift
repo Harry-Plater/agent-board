@@ -32,6 +32,9 @@ struct BoardView: View {
         .gesture(drag)
         .contextMenu {
             if board.hook != .off { Button("Turn off steps") { board.setHook(on: false) } }
+            if board.gistId != nil {
+                Toggle("Share with iPhone widget", isOn: Binding(get: { board.sharing }, set: { board.sharing = $0 }))
+            }
             if board.loginNeedsApproval {
                 Button("Open at login: allow in System Settings") { SMAppService.openSystemSettingsLoginItems() }
             } else {
@@ -176,7 +179,7 @@ struct PanelBody: View {
 
     /// Switching steps on, or back on if the hook stopped working. Hidden while it works.
     @ViewBuilder private var footer: some View {
-        if let e = board.prError {
+        if let e = board.prError ?? board.phoneError {
             Rectangle().fill(Color.rule).frame(height: 0.5)
             Text(e).font(.system(size: 11)).foregroundStyle(Color.soft)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).frame(minHeight: 28)
