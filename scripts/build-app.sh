@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 swift build -c release --product AgentBoard
 swift build -c release --product agentboard-hook
 APP="Agent Board.app"
-rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS"
+rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp Resources/scenes.js "$APP/Contents/Resources/"
 cp .build/release/AgentBoard "$APP/Contents/MacOS/AgentBoard"
 cp .build/release/agentboard-hook "$APP/Contents/MacOS/agentboard-hook"
 cat > "$APP/Contents/Info.plist" <<PLIST
