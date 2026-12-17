@@ -1,6 +1,7 @@
 #if canImport(AppKit)
 import AppKit
 import SwiftUI
+import UserNotifications
 
 /// A borderless panel that floats over everything, on every Space, and may sit partly off screen.
 final class FloatingPanel: NSPanel {
@@ -24,7 +25,7 @@ final class ClickThroughHost<V: View>: NSHostingView<V> {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     let board = Board()
     var panel: FloatingPanel!
 
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         board.onMove(board.x.x, board.y.x)
         board.reload()
         panel.orderFrontRegardless()
+        UNUserNotificationCenter.current().delegate = self
 
         // shortcut: polls the session files every second; switch to file events if it ever shows in Activity Monitor.
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -49,6 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.board.settle(give: false) }
         }
     }
+
+    // Clicking an approval notification brings the panel out, where the card is.
+    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+        await MainActor.run { board.bringOut() }
+    }
+    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async
+        -> UNNotificationPresentationOptions { [.banner, .sound] }
 }
 
 let app = NSApplication.shared

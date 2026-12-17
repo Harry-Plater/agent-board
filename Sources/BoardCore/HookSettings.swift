@@ -3,15 +3,19 @@ import Foundation
 /// Adds and removes the Agent Board hook in Claude Code's settings (~/.claude/settings.json),
 /// leaving everything else in the file as it was.
 public enum HookSettings {
-    /// Events the hook listens to: each tool call, the end of each turn, and the end of a session.
-    static let events = ["PreToolUse", "Stop", "SessionEnd"]
+    /// Events the hook listens to: each tool call, the end of each turn, the end of a session
+    /// (all in the background), and approval requests, which wait for the answer.
+    static let events = ["PreToolUse", "Stop", "SessionEnd", "PermissionRequest"]
+    static func waits(_ event: String) -> Bool { event == "PermissionRequest" }
     static let marker = "agentboard-hook"
 
     public enum State: Equatable { case off, on, broken }
 
     /// The command Claude runs. It always succeeds, so a broken hook never shows in a session.
-    public static func command(hookPath: String) -> String {
-        "'\(hookPath.replacingOccurrences(of: "'", with: "'\\''"))' >/dev/null 2>&1 || true"
+    /// Only the approval hook keeps its output, which carries the answer.
+    public static func command(hookPath: String, event: String = "PreToolUse") -> String {
+        let quoted = "'\(hookPath.replacingOccurrences(of: "'", with: "'\\''"))'"
+        return quoted + (waits(event) ? " 2>/dev/null" : " >/dev/null 2>&1") + " || true"
     }
 
     /// Off: no Agent Board hook. On: every event has this exact hook and it exists.
@@ -20,17 +24,20 @@ public enum HookSettings {
         let hooks = settings["hooks"] as? [String: Any] ?? [:]
         let ours = events.map { commands(in: hooks[$0]).filter { $0.contains(marker) } }
         if ours.allSatisfy(\.isEmpty) { return .off }
-        let want = command(hookPath: hookPath)
-        return hookExists && ours.allSatisfy({ $0 == [want] }) ? .on : .broken
+        let right = zip(events, ours).allSatisfy { $1 == [command(hookPath: hookPath, event: $0)] }
+        return hookExists && right ? .on : .broken
     }
 
     public static func adding(_ settings: [String: Any], hookPath: String) -> [String: Any] {
         var s = removing(settings)
         var hooks = s["hooks"] as? [String: Any] ?? [:]
-        let entry: [String: Any] = ["matcher": "*", "hooks": [[
-            "type": "command", "command": command(hookPath: hookPath), "async": true, "timeout": 5,
-        ]]]
-        for e in events { hooks[e] = (hooks[e] as? [Any] ?? []) + [entry] }
+        for e in events {
+            // The approval hook waits up to 30 seconds for a click, so it can't run in the background.
+            let handler: [String: Any] = waits(e)
+                ? ["type": "command", "command": command(hookPath: hookPath, event: e), "timeout": Int(Approvals.wait) + 10]
+                : ["type": "command", "command": command(hookPath: hookPath, event: e), "async": true, "timeout": 5]
+            hooks[e] = (hooks[e] as? [Any] ?? []) + [["matcher": "*", "hooks": [handler]]]
+        }
         s["hooks"] = hooks
         return s
     }
