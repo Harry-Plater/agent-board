@@ -31,6 +31,7 @@ struct BoardView: View {
             PanelBody(board: board)
                 .frame(width: Size.panelW, height: Size.panelH)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+            if board.tucked && board.someoneWaiting { lookout }
         }
         .padding(Size.margin)
         .frame(width: Size.panelW + 2 * Size.margin, height: Size.panelH + 2 * Size.margin, alignment: .topLeading)
@@ -58,6 +59,15 @@ struct BoardView: View {
                 board.dragMoved(to: p)
             }
             .onEnded { _ in board.dragEnded() }
+    }
+
+    /// Tucked away with someone waiting: their explorer jumps up and down beside the tab.
+    private var lookout: some View {
+        Button { board.toggle() } label: { SceneView(id: SceneView.lookout).contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("A session needs you. Bring the board back")
+            .offset(x: board.sideAt == .right ? -34 : Size.panelW, y: 92)
+            .transition(.opacity)
     }
 
     private var sideTab: some View {
@@ -133,18 +143,7 @@ struct PanelBody: View {
             }
             .padding(.horizontal, 10).frame(height: 28)
             Rectangle().fill(Color.rule).frame(height: 0.5)
-            if let r = board.requests.first {
-                ApprovalCard(request: r, name: board.name(of: r.sessionId), more: board.requests.count - 1) {
-                    board.answer(r, $0)
-                }
-                .id(r.id)
-                .transition(.move(edge: .top).combined(with: .opacity))
-                Rectangle().fill(Color.rule).frame(height: 0.5)
-            }
-            ForEach(board.questions, id: \.0.sessionId) { s, q in
-                QuestionCard(name: s.name, question: q) { NSWorkspace.shared.open(s.openURL) }
-                Rectangle().fill(Color.rule).frame(height: 0.5)
-            }
+            ScrollViewReader { list in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(board.groups.filter { !$0.working.isEmpty }) { g in project(g) }
@@ -153,12 +152,20 @@ struct PanelBody: View {
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.never)
+            .onChange(of: board.requests.first?.id) {   // a new request may be in a row out of sight
+                guard let id = board.requests.first?.sessionId else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(0.5))   // once the bubble has its full height
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.42 / Motion.speed, dampingFraction: 1)) { list.scrollTo(id) }
+                }
+            }
+            }
             footer
             if idle > 0 { camp(idle) }
         }
         .foregroundStyle(Color.ink)
         .font(.system(size: 12))
-        .animation(reduceMotion ? nil : .spring(response: 0.42 / Motion.speed, dampingFraction: 1), value: board.requests.first?.id)
+        .animation(reduceMotion ? nil : .spring(response: 0.42 / Motion.speed, dampingFraction: 1), value: board.requests.map(\.id) + board.steps.values.compactMap(\.question).sorted())
     }
 
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -168,7 +175,7 @@ struct PanelBody: View {
             .font(.system(size: 11)).foregroundStyle(Color.muted)
             .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
         ForEach(g.working) {
-            Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0), pr: board.prs[$0.sessionId])
+            Row(board: board, session: $0).id($0.sessionId)
         }
     }
 
@@ -225,13 +232,22 @@ struct PanelBody: View {
 
 /// One session: its name (opens it), what it's doing, and its explorer out in the world.
 struct Row: View {
+    let board: Board
     let session: Session
-    let steps: Steps?
-    let asking: Bool
-    let pr: SessionPR?
+    private var steps: Steps? { board.steps[session.sessionId] }
+    private var asking: Bool { board.isAsking(session) }
+    private var pr: SessionPR? { board.prs[session.sessionId] }
     private var waitingReply: Bool { !asking && !session.busy && steps?.reply != nil }
 
     var body: some View {
+        VStack(spacing: 0) {
+            words
+            SceneView(id: session.sessionId).padding(.top, 4)
+            bubble
+        }
+    }
+
+    private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
                 SessionLink(session: session)
                 if session.busy, let step = steps?.current {
@@ -258,7 +274,24 @@ struct Row: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.top, 5)
-        SceneView(id: session.sessionId).padding(.top, 4)
+    }
+
+    /// What the session needs, opening out of the row under its explorer.
+    @ViewBuilder private var bubble: some View {
+        let requests = board.requests.filter { $0.sessionId == session.sessionId }
+        if let r = requests.first {
+            Bubble(sessionId: session.sessionId) {
+                ApprovalAsk(request: r, more: requests.count - 1) { board.answer(r, $0) }
+            }
+            .id(r.id)
+        } else if let q = steps?.question {
+            Bubble(sessionId: session.sessionId) {
+                Text(q).fixedSize(horizontal: false, vertical: true).arrives(0)
+                HStack { Spacer(); BubbleButton("Open session", filled: true) { NSWorkspace.shared.open(session.openURL) } }
+                    .padding(.top, 2).arrives(1)
+            }
+            .id(q)
+        }
     }
 }
 
@@ -285,86 +318,6 @@ func prColour(_ c: Checks) -> Color {
     case .failed: return Color(hex: 0xF09595)
     case .passed: return .mint
     default: return .soft
-    }
-}
-
-/// One approval request. Approve is the only filled button; the person's click is the only way to answer.
-struct ApprovalCard: View {
-    let request: ApprovalRequest
-    let name: String
-    let more: Int
-    let answer: (ApprovalAnswer) -> Void
-    @State private var showAll = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("\(name) needs approval").font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Spacer()
-                TimelineView(.periodic(from: .now, by: 1)) { t in
-                    let left = max(0, Int(Approvals.wait - t.date.timeIntervalSince(request.created)))
-                    Text("\(left)s").monospacedDigit().foregroundStyle(Color.muted)
-                        .help("After this, the request goes back to the session's own prompt")
-                }
-                .font(.system(size: 11))
-            }
-            Text(request.tool.hasPrefix("mcp__") ? "Connector: " + request.tool : request.tool)
-                .font(.system(size: 11)).foregroundStyle(Color.soft)
-            Text(request.detail)
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.ink)
-                .lineLimit(showAll ? nil : 3).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if request.detail.count > 90 || request.detail.contains("\n") {
-                Button(showAll ? "Show less" : "Show all") { showAll.toggle() }
-                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Color.link)
-            }
-            HStack(spacing: 6) {
-                QuietButton("Deny") { answer(.deny) }
-                if request.canAlways { QuietButton("Always allow") { answer(.always) } }
-                Spacer()
-                Button { answer(.allow) } label: {
-                    Text("Approve").font(.system(size: 12, weight: .medium)).foregroundStyle(Color(hex: 0x1F1E1D))
-                        .padding(.horizontal, 12).padding(.vertical, 4)
-                        .background(Color.ink, in: RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(PressStyle())
-            }
-            .padding(.top, 2)
-            if more > 0 { Text("\(more) more waiting").font(.system(size: 11)).foregroundStyle(Color.muted) }
-        }
-        .padding(10)
-        .frame(maxHeight: 220)
-    }
-}
-
-/// A question Claude is asking in a session. It can only be answered there, so the button opens it.
-struct QuestionCard: View {
-    let name: String
-    let question: String
-    let open: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("\(name) is asking you").font(.system(size: 12, weight: .medium)).lineLimit(1)
-            Text(question).font(.system(size: 11)).foregroundStyle(Color.soft).lineLimit(3)
-            HStack { Spacer(); QuietButton("Open session", action: open) }
-        }
-        .padding(10)
-    }
-}
-
-struct QuietButton: View {
-    let title: String
-    let action: () -> Void
-    init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
-    var body: some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 12)).foregroundStyle(Color.ink)
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.line, lineWidth: 1))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(PressStyle())
     }
 }
 

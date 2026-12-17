@@ -361,10 +361,10 @@ class Trip {
     if (state === "ask") {
       if (this.mode === "move") return;                        // let him land first
       if (!this.n) this.place(done, total);
-      if (!this.trouble) { if (this.done >= this.n) this.done = this.n - 1; this.mood = null; this.set("ask"); }
+      if (!this.trouble) { if (this.done >= this.n) this.done = this.n - 1; this.mood = this.answer = null; this.set("ask"); }
       return;
     }
-    if (this.trouble) { this.set(this.mood === "deny" ? "sulk" : "cheer"); this.mood = null; }
+    if (this.trouble) { this.set(this.answer === "deny" ? "sulk" : "cheer"); this.mood = null; }
     this.place(done, total);
   }
   place(done, total) {
@@ -461,6 +461,12 @@ class Camp {
 
 /* ---------- what the app calls ---------- */
 const pen = new Pen(), trips = new Map(), camp = new Camp();
+/* Peeps out beside the tab when the panel is tucked away and someone needs an answer. 34 x 46. */
+const lookout = {
+  ex: null, t: 0,
+  step(dt) { if (!this.ex) return; const t = this.t += dt; this.ex.to({ x: 17, y: 34 - 5 * abs(sin(t * 8)), rot: sin(t * 8) * .12, s: 1.35, pose: P.wave(t), rate: 30, stiff: 34 }, dt); },
+  draw(c) { if (this.ex) this.ex.draw(c, this.t); },
+};
 var Scenes = {
   gears: Object.keys(worlds),
   ink: pen.out,
@@ -471,12 +477,16 @@ var Scenes = {
     sessions.forEach(s => { if (!trips.has(s.id)) trips.set(s.id, new Trip(s.gear, trips.size * 2 % 12)); trips.get(s.id).follow(s); });
     camp.follow(idle);
   },
-  tick(dt) { trips.forEach(s => s.n && s.step(dt)); camp.step(dt); },
+  tick(dt) { trips.forEach(s => s.n && s.step(dt)); camp.step(dt); lookout.step(dt); },
+  /* The world of whoever needs you most, or null when nobody does. */
+  lookout(gear) { if (!gear) lookout.ex = null; else if (lookout.ex?.gear !== gear) { lookout.ex = new Explorer(gear); lookout.ex.col = ORANGE; lookout.ex.face = "panic"; } },
   /* The face he pulls while the pointer is on a button: "allow", "deny" or null. */
   mood(id, m) { const s = trips.get(id); if (s) s.mood = m; },
+  /* What was clicked, so he knows how to feel about it. */
+  answer(id, a) { const s = trips.get(id); if (s) s.answer = s.mood = a; },
   /* Where he is, so a bubble can point at him. */
   x(id) { const s = trips.get(id); return s && s.n ? s.ex.x : W / 2; },
   /* Draws one world (or the camp, with no id) and returns how many numbers were written to ink. */
-  draw(id) { pen.reset(); const s = id == null ? camp : trips.get(id); if (s && (s === camp || s.n && s.ex.p)) s.draw(pen); return pen.n; },
+  draw(id) { pen.reset(); const s = id == null ? camp : id === "lookout" ? lookout : trips.get(id); if (s && (s === camp || s === lookout || s.n && s.ex.p)) s.draw(pen); return pen.n; },
   texts: () => pen.texts,
 };

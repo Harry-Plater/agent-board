@@ -47,6 +47,9 @@ for (const gear of gears) {
       run(1.5, { done, state: "ask" }, "asks");
       assert.ok(trip().trouble);
       S.mood("a", done % 2 ? "deny" : "allow");
+      S.answer("a", done % 2 ? "deny" : "allow"); S.mood("a", null);   // the pointer leaves as the button goes
+      S.sync([{ id: "a", gear, total, done, state: "work" }], []);
+      assert.equal(trip().mode, done % 2 ? "sulk" : "cheer");
       run(3, { done, state: "work" }, "answered");
       assert.ok(!trip().trouble);
       run(4, { done: done + 1, state: "work" }, "moves on");
@@ -70,4 +73,7 @@ S.sync([{ id: "a", gear: "sea", done: 1, total: 4, state: "work" }], idle(2)); S
 S.tick(0.03); assert.ok(camp.who.every(w => w.wx === w.r.x));
 S.sync([], idle(3)); assert.equal(camp.who[2].wx, 312);
 for (const n of [12, 4, 0, 1]) { S.sync([], idle(n)); for (let f = 0; f < 900; f++) { S.tick(1 / 30); checkDrawing(S, null, `camp ${n}`); } assert.equal(camp.who.length, Math.min(n, 7)); }
+S.lookout("sea"); S.tick(0.03);
+for (let f = 0; f < 90; f++) { S.tick(1 / 30); checkDrawing(S, "lookout", "lookout"); }
+S.lookout(null); assert.equal(S.draw("lookout"), 0);
 console.log("Scenes: all checks passed");

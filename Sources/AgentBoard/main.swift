@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.board.onShow = !self.board.tucked && self.panel.occlusionState.contains(.visible)
+                self.board.covered = !self.panel.occlusionState.contains(.visible)
             }
         }
         UNUserNotificationCenter.current().delegate = self

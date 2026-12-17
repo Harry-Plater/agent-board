@@ -9,8 +9,9 @@ import SwiftUI
 final class SceneEngine {
     static let shared = SceneEngine()
     private(set) var failed = false
-    /// Whether anyone can see the scenes. Nothing moves or draws while this is false.
-    @ObservationIgnored var moving = true { didSet { if moving != oldValue { run() } } }
+    enum Showing { case everything, lookout, nothing }
+    /// What anyone can see. Only that moves and draws.
+    @ObservationIgnored var showing = Showing.everything { didSet { if showing != oldValue { run() } } }
     @ObservationIgnored private let views = NSHashTable<SceneView.Picture>.weakObjects()
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var context: JSContext?
@@ -35,7 +36,7 @@ final class SceneEngine {
     /// One clock for every scene, 24 times a second while they can be seen.
     private func run() {
         timer?.invalidate(); timer = nil
-        guard moving, !failed else { return }
+        guard showing != .nothing, !failed else { return }
         last = Date()
         let t = Timer(timeInterval: 1.0 / 24, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.frame() } }
         RunLoop.main.add(t, forMode: .common)
@@ -54,7 +55,9 @@ final class SceneEngine {
     /// Skips rows scrolled out of sight, and draws the slow camp every second time.
     private func redraw() {
         odd.toggle()
-        for v in views.allObjects where !v.visibleRect.isEmpty && (v.id != nil || odd || still) { v.needsDisplay = true }
+        for v in views.allObjects where !v.visibleRect.isEmpty && (v.id != nil || odd || still) {
+            if showing == .everything || v.id == SceneView.lookout { v.needsDisplay = true }
+        }
     }
 
     private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -68,7 +71,10 @@ final class SceneEngine {
         redraw()
     }
 
+    /// The world of the session waiting for you, for the figure beside the tab; nil when none is.
+    func lookout(_ world: String?) { scenes?.invokeMethod("lookout", withArguments: [world ?? NSNull()]) }
     func mood(_ id: String, _ mood: String?) { scenes?.invokeMethod("mood", withArguments: [id, mood ?? NSNull()]) }
+    func answered(_ id: String, _ answer: String) { scenes?.invokeMethod("answer", withArguments: [id, answer]) }
     func x(_ id: String) -> Double { scenes?.invokeMethod("x", withArguments: [id])?.toDouble() ?? 150 }
 
     /// Draws one session's world, or the camp with no id.
@@ -141,6 +147,7 @@ private struct Ink {
         let font = NSFont.systemFont(ofSize: size, weight: .semibold)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [
             .font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): colour]))
+        g.beginPath()   // or the last shape would be filled again along with the letters
         g.saveGState()
         g.translateBy(x: p.x, y: p.y + font.capHeight / 2); g.scaleBy(x: 1, y: -1)
         g.textMatrix = .identity; g.textPosition = .zero
@@ -152,6 +159,7 @@ private struct Ink {
 /// One session's world, or the camp with no id. A plain view that draws itself: redrawing it
 /// never makes SwiftUI lay the panel out again, which kept a processor core busy.
 struct SceneView: NSViewRepresentable {
+    static let lookout = "lookout"   // the figure beside the tab
     let id: String?
 
     final class Picture: NSView {
@@ -175,7 +183,7 @@ struct SceneView: NSViewRepresentable {
     }
     func updateNSView(_ v: Picture, context: Context) { v.id = id; v.needsDisplay = true }
     func sizeThatFits(_ size: ProposedViewSize, nsView: Picture, context: Context) -> CGSize? {
-        CGSize(width: 300, height: id == nil ? 56 : 58)
+        id == Self.lookout ? CGSize(width: 34, height: 46) : CGSize(width: 300, height: id == nil ? 56 : 58)
     }
 }
 #endif

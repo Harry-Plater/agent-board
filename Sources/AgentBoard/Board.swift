@@ -33,8 +33,10 @@ final class Board {
     @ObservationIgnored private var lastUpload = Date.distantPast
     @ObservationIgnored private var announced: Set<String> = []
     var campOpen = false
-    /// Whether anyone could see the scenes move: the panel is out and not covered (a locked screen counts).
-    @ObservationIgnored var onShow = true { didSet { SceneEngine.shared.moving = onShow } }
+    var someoneWaiting = false
+    /// Scenes only move while they can be seen: the panel is out, and not covered (a locked screen counts).
+    @ObservationIgnored var onShow = true { didSet { showScenes() } }
+    @ObservationIgnored var covered = false { didSet { showScenes() } }
     @ObservationIgnored private var worlds: [String: String] = [:]
 
     // Tabs: how far each sticks out (0…1), which edge it is placed for, and the end tab's x.
@@ -45,7 +47,7 @@ final class Board {
     @ObservationIgnored var y: Spring
     @ObservationIgnored var openX: Double
     @ObservationIgnored var openY: Double
-    @ObservationIgnored var tucked = false
+    var tucked = false
     @ObservationIgnored var hEdge = Side.right
     @ObservationIgnored var dragging = false
     @ObservationIgnored var onMove: (Double, Double) -> Void = { _, _ in }
@@ -139,8 +141,7 @@ final class Board {
     }
 
     func dragMoved(to p: CGPoint) {
-        tucked = false
-        onShow = true
+        if tucked { tucked = false; onShow = true }
         let v = visible
         x.x = soften(p.x - dragOffset.x, v.minX, v.maxX - Size.panelW, dimension: v.width)
         y.x = soften(p.y - dragOffset.y, v.minY, v.maxY - Size.panelH, dimension: v.height)
@@ -211,6 +212,13 @@ final class Board {
             ["id": s.sessionId, "gear": gear(s), "done": steps[s.sessionId]?.done ?? 0, "total": steps[s.sessionId]?.plan.count ?? 0,
              "state": needsYou(s) ? "ask" : s.busy ? "work" : "still"]
         }, idle: idle.map { ["id": $0.sessionId, "gear": gear($0)] })
+        let first = working.first(where: needsYou)
+        SceneEngine.shared.lookout(first.map(gear))
+        if (first != nil) != someoneWaiting { someoneWaiting = first != nil; showScenes() }
+    }
+
+    private func showScenes() {
+        SceneEngine.shared.showing = covered ? .nothing : onShow ? .everything : someoneWaiting ? .lookout : .nothing
     }
 
     /// Waiting for an approval, a question card or a reply.
@@ -323,11 +331,6 @@ final class Board {
         steps[s.sessionId]?.question != nil || requests.contains { $0.sessionId == s.sessionId }
     }
 
-    /// Sessions waiting for an answer to a question card, oldest-named first.
-    var questions: [(Session, String)] {
-        groups.flatMap(\.working).compactMap { s in steps[s.sessionId]?.question.map { (s, $0) } }
-    }
-
     /// One notification per question.
     private func askAbout(_ s: Session, _ q: String) {
         let key = s.sessionId + "|" + q
@@ -340,6 +343,7 @@ final class Board {
     func answer(_ r: ApprovalRequest, _ a: ApprovalAnswer) {
         do {
             try Approvals.answer(r.id, a)
+            SceneEngine.shared.answered(r.sessionId, a == .deny ? "deny" : "allow")
             requests.removeAll { $0.id == r.id }
             hookError = nil
         } catch {
