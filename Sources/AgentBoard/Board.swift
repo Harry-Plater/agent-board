@@ -7,7 +7,7 @@ import ServiceManagement
 
 /// Sizes, in points. Matches the prototype.
 enum Size {
-    static let panelW = 260.0, panelH = 380.0
+    static let panelW = 300.0, panelH = 520.0
     static let margin = 34.0          // room around the panel for tabs and shadow
     static let tab = 20.0, tabLong = 44.0, overlap = 10.0
     static let edgeGap = 10.0         // gap from the screen edge when open
@@ -32,7 +32,10 @@ final class Board {
     @ObservationIgnored private var lastFeed: PhoneFeed.Feed?
     @ObservationIgnored private var lastUpload = Date.distantPast
     @ObservationIgnored private var announced: Set<String> = []
-    var showIdle: Set<String> = []
+    var campOpen = false
+    /// Whether anyone could see the scenes move: the panel is out and not covered (a locked screen counts).
+    @ObservationIgnored var onShow = true { didSet { SceneEngine.shared.moving = onShow } }
+    @ObservationIgnored private var worlds: [String: String] = [:]
 
     // Tabs: how far each sticks out (0…1), which edge it is placed for, and the end tab's x.
     var sideOut = Spring(1)
@@ -94,6 +97,7 @@ final class Board {
 
     func toggle() {
         tucked.toggle()
+        onShow = !tucked
         settle(give: !tucked)   // give when opening, never when closing
         save()
     }
@@ -136,6 +140,7 @@ final class Board {
 
     func dragMoved(to p: CGPoint) {
         tucked = false
+        onShow = true
         let v = visible
         x.x = soften(p.x - dragOffset.x, v.minX, v.maxX - Size.panelW, dimension: v.width)
         y.x = soften(p.y - dragOffset.y, v.minY, v.maxY - Size.panelH, dimension: v.height)
@@ -182,6 +187,7 @@ final class Board {
             .union(prs.keys)   // a session with an open pull request isn't done yet
         let g = group(sessions, waiting: waiting)
         if g != groups { groups = g }
+        syncScenes()
         for s in sessions { if let q = st[s.sessionId]?.question { askAbout(s, q) } }
         if Date().timeIntervalSince(lastPRCheck) > 30 { checkPRs() }
         shareWithPhone()
@@ -195,6 +201,20 @@ final class Board {
             if h != hook { hook = h }
         }
     }
+
+    /// Puts each session's explorer where the session is up to. Idle ones go to camp.
+    private func syncScenes() {
+        let working = groups.flatMap(\.working), idle = groups.flatMap(\.idle)
+        worlds = Worlds.assign((working + idle).map(\.sessionId), keeping: worlds)
+        let gear = { (s: Session) in self.worlds[s.sessionId] ?? Worlds.all[0] }
+        SceneEngine.shared.sync(working.map { s in
+            ["id": s.sessionId, "gear": gear(s), "done": steps[s.sessionId]?.done ?? 0, "total": steps[s.sessionId]?.plan.count ?? 0,
+             "state": needsYou(s) ? "ask" : s.busy ? "work" : "still"]
+        }, idle: idle.map { ["id": $0.sessionId, "gear": gear($0)] })
+    }
+
+    /// Waiting for an approval, a question card or a reply.
+    func needsYou(_ s: Session) -> Bool { isAsking(s) || (!s.busy && steps[s.sessionId]?.reply != nil) }
 
     // MARK: iPhone widget
 

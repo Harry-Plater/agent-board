@@ -41,6 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         board.onMove(board.x.x, board.y.x)
         board.reload()
         panel.orderFrontRegardless()
+        NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.board.onShow = !self.board.tucked && self.panel.occlusionState.contains(.visible)
+            }
+        }
         UNUserNotificationCenter.current().delegate = self
         // Open at login is on by default: turned on once, the first time. Right-click turns it off.
         if !UserDefaults.standard.bool(forKey: "loginSet") {

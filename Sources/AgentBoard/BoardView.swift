@@ -11,6 +11,7 @@ extension Color {
     static let panel = Color(hex: 0x2C2C2A), ink = Color(hex: 0xF1EFE8), soft = Color(hex: 0xB4B2A9)
     static let muted = Color(hex: 0x888780), line = Color(hex: 0x5F5E5A), rule = Color(hex: 0x444441)
     static let mint = Color(hex: 0x9FE1CB), good = Color(hex: 0x5DCAA5), link = Color(hex: 0x85B7EB)
+    static let amber = Color(hex: 0xEF9F27)
 }
 
 /// The whole window: the panel plus its two tabs, drawn as one shape.
@@ -19,14 +20,18 @@ struct BoardView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            sideTab
+            // The shape and its shadow, apart from the contents so moving scenes don't redraw the shadow.
+            ZStack(alignment: .topLeading) {
+                sideTab
+                RoundedRectangle(cornerRadius: 12).fill(Color.panel).frame(width: Size.panelW, height: Size.panelH)
+            }
+            .compositingGroup()
+            .shadow(color: Color(hex: 0x888780), radius: 0.6)       // one hairline round the whole shape
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
             PanelBody(board: board)
                 .frame(width: Size.panelW, height: Size.panelH)
-                .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
         }
-        .compositingGroup()
-        .shadow(color: Color(hex: 0x888780), radius: 0.6)       // one hairline round the whole shape
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
         .padding(Size.margin)
         .frame(width: Size.panelW + 2 * Size.margin, height: Size.panelH + 2 * Size.margin, alignment: .topLeading)
         .gesture(drag)
@@ -81,8 +86,8 @@ struct Fillet: View {
         }
         .fill(Color.panel, style: FillStyle(eoFill: true))
         .frame(width: Fillet.r, height: Fillet.r)
+        .clipped()   // only the corner, not the rest of the circle
     }
-
 }
 
 /// A tab with six dots. Same colour as the panel, so the two look like one piece.
@@ -142,13 +147,14 @@ struct PanelBody: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(board.groups) { g in project(g) }
+                    ForEach(board.groups.filter { !$0.working.isEmpty }) { g in project(g) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.never)
             footer
+            if idle > 0 { camp(idle) }
         }
         .foregroundStyle(Color.ink)
         .font(.system(size: 12))
@@ -161,25 +167,40 @@ struct PanelBody: View {
         Label(g.name, systemImage: "folder")
             .font(.system(size: 11)).foregroundStyle(Color.muted)
             .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
-        ForEach(g.working) { Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0), pr: board.prs[$0.sessionId]) }
-        if !g.idle.isEmpty {
-            let open = board.showIdle.contains(g.name)
+        ForEach(g.working) {
+            Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0), pr: board.prs[$0.sessionId])
+        }
+    }
+
+    /// Everyone idle, resting round the fire. The line opens the list of who they are.
+    private func camp(_ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(Color.rule).frame(height: 0.5)
             Button {
-                withAnimation(.spring(response: 0.25 / Motion.speed, dampingFraction: 1)) {
-                    if open { board.showIdle.remove(g.name) } else { board.showIdle.insert(g.name) }
-                }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.25 / Motion.speed, dampingFraction: 1)) { board.campOpen.toggle() }
             } label: {
-                Text("\(open ? "▾" : "▸") \(g.idle.count) idle").font(.system(size: 11)).foregroundStyle(Color.soft)
+                Text("\(board.campOpen ? "▾" : "▸") \(count) resting at camp").font(.system(size: 11)).foregroundStyle(Color.soft)
+                    .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            if open { ForEach(g.idle) { Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0), pr: board.prs[$0.sessionId]).transition(.opacity) } }
+            .accessibilityValue(board.campOpen ? "Open" : "Closed")
+            if board.campOpen {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(board.groups.flatMap(\.idle)) { SessionLink(session: $0) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 4)
+                }
+                .frame(height: min(160, Double(count) * 19 + 8))
+            }
+            SceneView(id: nil)
         }
     }
 
     /// Switching steps on, or back on if the hook stopped working. Hidden while it works.
     @ViewBuilder private var footer: some View {
-        if let e = board.prError ?? board.phoneError {
+        if let e = board.prError ?? board.phoneError ?? (SceneEngine.shared.failed ? "Couldn't load the scenes. Reinstall Agent Board." : nil) {
             Rectangle().fill(Color.rule).frame(height: 0.5)
             Text(e).font(.system(size: 11)).foregroundStyle(Color.soft)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).frame(minHeight: 28)
@@ -202,25 +223,17 @@ struct PanelBody: View {
     }
 }
 
-/// One session: its name (opens it), what it's doing, and its little figure on a track.
+/// One session: its name (opens it), what it's doing, and its explorer out in the world.
 struct Row: View {
     let session: Session
     let steps: Steps?
     let asking: Bool
     let pr: SessionPR?
-    @State private var hover = false
     private var waitingReply: Bool { !asking && !session.busy && steps?.reply != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-                Button { NSWorkspace.shared.open(session.openURL) } label: {
-                    Text(session.name).lineLimit(1).truncationMode(.tail)
-                        .foregroundStyle(hover ? Color.link : Color.ink)
-                        .underline(hover)
-                }
-                .buttonStyle(.plain)
-                .onHover { hover = $0 }
-                .help("Open \(session.name) in Claude")
+                SessionLink(session: session)
                 if session.busy, let step = steps?.current {
                     Text(step).lineLimit(1).truncationMode(.tail)
                 }
@@ -233,7 +246,7 @@ struct Row: View {
                     Spacer()
                     if let s = steps, !s.plan.isEmpty { Text("\(s.done) of \(s.plan.count)").monospacedDigit() }
                 }
-                .font(.system(size: 11)).foregroundStyle(Color.muted)
+                .font(.system(size: 11)).foregroundStyle(asking || waitingReply ? Color.amber : Color.muted)
                 if let pr {
                     Button { NSWorkspace.shared.open(pr.pr.url) } label: {
                         Text(pr.pr.checks.line(pr.pr.number)).lineLimit(1).truncationMode(.tail)
@@ -242,12 +255,27 @@ struct Row: View {
                     .buttonStyle(.plain).font(.system(size: 11))
                     .help("Open the pull request on GitHub")
                 }
-                Track(busy: session.busy, asking: asking || waitingReply, seed: session.sessionId.hashValue,
-                      done: steps?.done ?? 0, total: steps?.plan.count ?? 0)
-                    .padding(.top, 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10).padding(.vertical, 5)
+        .padding(.horizontal, 10).padding(.top, 5)
+        SceneView(id: session.sessionId).padding(.top, 4)
+    }
+}
+
+/// A session's name. Clicking it opens the session in Claude.
+struct SessionLink: View {
+    let session: Session
+    @State private var hover = false
+
+    var body: some View {
+        Button { NSWorkspace.shared.open(session.openURL) } label: {
+            Text(session.name).lineLimit(1).truncationMode(.tail)
+                .foregroundStyle(hover ? Color.link : Color.ink)
+                .underline(hover)
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("Open \(session.name) in Claude")
     }
 }
 
@@ -257,92 +285,6 @@ func prColour(_ c: Checks) -> Color {
     case .failed: return Color(hex: 0xF09595)
     case .passed: return .mint
     default: return .soft
-    }
-}
-
-/// A dashed line with a figure. With a task list, the line has a tick per step, fills up to the
-/// steps done and the figure stands there. Without one, a busy figure wanders. Idle ones stay still.
-struct Track: View {
-    let busy: Bool
-    let asking: Bool
-    let seed: Int
-    let done: Int
-    let total: Int
-    private var planned: Bool { total > 0 }
-    private var progress: Double { Double(done) / Double(max(total, 1)) }
-    @State private var at = 0.05
-    @State private var up = false
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottomLeading) {
-                let w = geo.size.width, h = geo.size.height
-                Path { p in p.move(to: CGPoint(x: 0, y: h)); p.addLine(to: CGPoint(x: w, y: h)) }
-                    .stroke(Color.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                if planned {
-                    // Same mapping as the figure's middle, so it stands exactly on the tick.
-                    let x = { (f: Double) in 7 + f * (w - 14) }
-                    Rectangle().fill(Color.mint).frame(width: x(progress), height: 1).offset(y: -0.5)
-                    ForEach(1..<total, id: \.self) { i in
-                        Rectangle().fill(i <= done ? Color.mint : Color.line)
-                            .frame(width: 1, height: 6).offset(x: x(Double(i) / Double(total)), y: 2)
-                    }
-                }
-                Figure(waving: asking)
-                    .foregroundStyle(busy || asking ? Color.mint : Color.line)
-                    .overlay(alignment: at > 0.55 ? .topTrailing : .topLeading) {
-                        // "Help?" flips to the figure's left past the middle, so it stays inside the panel.
-                        if asking {
-                            Text("Help?").font(.system(size: 9, weight: .medium)).foregroundStyle(Color.panel)
-                                .padding(.horizontal, 4).padding(.vertical, 1)
-                                .background(Color.ink, in: Capsule())
-                                .fixedSize()
-                                .offset(x: at > 0.55 ? -12 : 12, y: -12)
-                        }
-                    }
-                    .offset(x: 2 + at * (geo.size.width - 14), y: up && !asking ? -3 : 0)
-            }
-        }
-        .frame(height: 16)
-        .task(id: "\(busy) \(done) \(total)") {
-            let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            let spring: Animation? = reduce ? nil : .spring(response: 0.6 / Motion.speed, dampingFraction: 1)
-            if planned { withAnimation(spring) { at = progress } }
-            guard busy else { if !planned { at = 0.05 }; up = false; return }
-            if !reduce { withAnimation(.easeOut(duration: 0.45).repeatForever()) { up = true } }
-            guard !planned else { return }
-            var rng = SystemRandomNumberGenerator()
-            at = Double(abs(seed) % 70) / 100 + 0.1
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2.2))
-                let next = Double.random(in: 0.1...0.95, using: &rng)
-                withAnimation(spring) { at = next }
-            }
-        }
-    }
-}
-
-struct Figure: View {
-    var waving = false
-    @State private var arm = false
-
-    var body: some View {
-        VStack(spacing: 1) {
-            Circle().frame(width: 6, height: 6)
-            Capsule().frame(width: 4, height: 8)
-        }
-        .frame(width: 10, height: 15)
-        .overlay(alignment: .topTrailing) {
-            if waving {
-                Capsule().frame(width: 1.5, height: 6)
-                    .rotationEffect(.degrees(arm ? 40 : -10), anchor: .bottom)
-                    .offset(x: 1, y: 4)
-            }
-        }
-        .task(id: waving) {
-            guard waving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { arm = false; return }
-            withAnimation(.easeInOut(duration: 0.35).repeatForever()) { arm = true }
-        }
     }
 }
 

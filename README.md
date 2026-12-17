@@ -20,7 +20,9 @@ Click **Turn on steps** on the panel to add a small hook to `~/.claude/settings.
 
 The hook (`agentboard-hook`, inside the app) runs in the background on each tool call, at the end of each turn and when a session ends. It saves only the session's task-list steps and a short action such as "Editing Board.swift" to `~/Library/Application Support/AgentBoard/steps/`. It never saves file contents, commands or messages, and it never sends anything anywhere. If it ever stops working, sessions carry on as normal and the panel shows **Steps paused · Turn back on**.
 
-Progress is the share of a session's task list that is done. A session without a task list shows its figure walking, with no count.
+Each session is an explorer crossing a world (mountains, jungle, sea, snow or space). Every step done plants a green flag and moves him on; long task lists are shown 3 to 6 steps at a time. A session without a task list wanders, with no flags or count. When a session needs you, its explorer turns orange and panics. Idle sessions rest at the camp at the bottom; click the line above it to see which they are.
+
+The drawings are in `Resources/scenes.js`; `node scripts/check-scenes.mjs` checks them. They stop when the panel is tucked away, and stand still when the Mac is set to reduce motion.
 
 ## Approvals
 
