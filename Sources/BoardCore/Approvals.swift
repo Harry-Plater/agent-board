@@ -48,6 +48,9 @@ public enum Approvals {
                            now: () -> Date = Date.init) -> [String: Any]? {
         guard let session = event["session_id"] as? String, StepHook.fileName(session) != nil,
               let tool = event["tool_name"] as? String,
+              // Question cards ask for their own permission first; those belong in the session,
+              // where the person answers them, so never hold them on the panel.
+              !StepHook.asking.contains(tool),
               let beat = (try? FileManager.default.attributesOfItem(atPath: heartbeat(f).path))?[.modificationDate] as? Date,
               now().timeIntervalSince(beat) < alive else { return nil }
         let input = event["tool_input"] as? [String: Any] ?? [:]

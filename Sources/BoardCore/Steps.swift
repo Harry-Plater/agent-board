@@ -12,7 +12,13 @@ public struct PlanItem: Codable, Equatable, Sendable {
 public struct Steps: Codable, Equatable, Sendable {
     public var plan: [PlanItem] = []
     public var action: String?
-    public init(plan: [PlanItem] = [], action: String? = nil) { self.plan = plan; self.action = action }
+    /// Set while Claude waits for the person to answer a question card or approve a plan.
+    public var question: String?
+    /// The question a finished turn ended on ("Shall I merge it?"), waiting for a reply.
+    public var reply: String?
+    public init(plan: [PlanItem] = [], action: String? = nil, question: String? = nil, reply: String? = nil) {
+        self.plan = plan; self.action = action; self.question = question; self.reply = reply
+    }
 
     public var done: Int { plan.filter { $0.status == "completed" }.count }
     public var current: String? { plan.first { $0.status == "in_progress" }?.text }
@@ -22,15 +28,41 @@ public enum StepHook {
     /// Applies one hook event (the JSON Claude Code sends on stdin) to a session's steps.
     public static func apply(_ event: [String: Any], to old: Steps) -> Steps {
         var s = old
-        guard (event["hook_event_name"] as? String) == "PreToolUse",
-              let tool = event["tool_name"] as? String else {
-            s.action = nil   // Stop and anything else: the turn is over
+        let kind = event["hook_event_name"] as? String
+        if kind == "PostToolUse" { s.question = nil; return s }   // the question was answered
+        guard kind == "PreToolUse", let tool = event["tool_name"] as? String else {
+            s.action = nil; s.question = nil   // Stop and anything else: the turn is over
+            s.reply = kind == "Stop" ? endingQuestion(event["last_assistant_message"] as? String) : nil
             return s
         }
+        s.reply = nil
         let input = event["tool_input"] as? [String: Any] ?? [:]
+        if let q = question(tool: tool, input: input) { s.question = q; return s }
         if let plan = plan(tool: tool, input: input, old: s.plan) { s.plan = plan }
         else { s.action = action(tool: tool, input: input) }
         return s
+    }
+
+    /// The last line of a message, if it is a question. Only that line is kept.
+    static func endingQuestion(_ message: String?) -> String? {
+        let last = message?.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .last { !$0.isEmpty }
+        guard let q = last?.trimmingCharacters(in: CharacterSet(charactersIn: "*_` ")), q.hasSuffix("?") else { return nil }
+        return short(q, 200)
+    }
+
+    /// Tools that wait for the person to answer in the session.
+    static let asking = ["AskUserQuestion", "ExitPlanMode"]
+
+    /// What Claude is asking, for tools that wait for the person; nil for any other tool.
+    static func question(tool: String, input: [String: Any]) -> String? {
+        switch tool {
+        case "AskUserQuestion":
+            let first = (input["questions"] as? [[String: Any]])?.first?["question"] as? String
+            return short(first ?? "A question for you", 200)
+        case "ExitPlanMode": return "Approve the plan?"
+        default: return nil
+        }
     }
 
     /// A new task list when the tool is a task-list tool, else nil.
@@ -111,10 +143,14 @@ public enum StepStore {
             try? FileManager.default.removeItem(at: file)
             return
         }
+        // Several hooks for one session can run at once (parallel tool calls): take turns.
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let lock = open(folder.appendingPathComponent(".lock").path, O_CREAT | O_RDWR, 0o600)
+        if lock >= 0 { flock(lock, LOCK_EX) }
+        defer { if lock >= 0 { close(lock) } }
         let old = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Steps.self, from: $0) } ?? Steps()
         let new = StepHook.apply(event, to: old)
         guard new != old || !FileManager.default.fileExists(atPath: file.path) else { return }
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? JSONEncoder().encode(new).write(to: file, options: .atomic)
     }
 }

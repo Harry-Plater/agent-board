@@ -127,10 +127,15 @@ struct PanelBody: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
                 Rectangle().fill(Color.rule).frame(height: 0.5)
             }
+            ForEach(board.questions, id: \.0.sessionId) { s, q in
+                QuestionCard(name: s.name, question: q) { NSWorkspace.shared.open(s.openURL) }
+                Rectangle().fill(Color.rule).frame(height: 0.5)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(board.groups) { g in project(g) }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.never)
@@ -189,6 +194,7 @@ struct Row: View {
     let steps: Steps?
     let asking: Bool
     @State private var hover = false
+    private var waitingReply: Bool { !asking && !session.busy && steps?.reply != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -203,14 +209,17 @@ struct Row: View {
                 if session.busy, let step = steps?.current {
                     Text(step).lineLimit(1).truncationMode(.tail)
                 }
+                if waitingReply, let q = steps?.reply {
+                    Text(q).lineLimit(2).truncationMode(.tail)
+                }
                 HStack {
-                    Text(asking ? "Needs approval" : session.busy ? steps?.action ?? "Working" : "Idle")
+                    Text(waitingReply ? "Waiting for your reply" : asking ? (steps?.question != nil ? "Waiting for you" : "Needs approval") : session.busy ? steps?.action ?? "Working" : "Idle")
                         .lineLimit(1).truncationMode(.tail)
                     Spacer()
                     if let s = steps, !s.plan.isEmpty { Text("\(s.done) of \(s.plan.count)").monospacedDigit() }
                 }
                 .font(.system(size: 11)).foregroundStyle(Color.muted)
-                Track(busy: session.busy, asking: asking, seed: session.sessionId.hashValue,
+                Track(busy: session.busy, asking: asking || waitingReply, seed: session.sessionId.hashValue,
                       done: steps?.done ?? 0, total: steps?.plan.count ?? 0)
                     .padding(.top, 3)
         }
@@ -351,6 +360,22 @@ struct ApprovalCard: View {
         }
         .padding(10)
         .frame(maxHeight: 220)
+    }
+}
+
+/// A question Claude is asking in a session. It can only be answered there, so the button opens it.
+struct QuestionCard: View {
+    let name: String
+    let question: String
+    let open: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(name) is asking you").font(.system(size: 12, weight: .medium)).lineLimit(1)
+            Text(question).font(.system(size: 11)).foregroundStyle(Color.soft).lineLimit(3)
+            HStack { Spacer(); QuietButton("Open session", action: open) }
+        }
+        .padding(10)
     }
 }
 

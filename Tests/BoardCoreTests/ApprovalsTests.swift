@@ -84,3 +84,14 @@ private func askAndAnswer(_ a: ApprovalAnswer?, event: [String: Any] = request()
     var old = s; var hooks = old["hooks"] as! [String: Any]; hooks["PermissionRequest"] = nil; old["hooks"] = hooks
     #expect(HookSettings.state(old, hookPath: path, hookExists: true) == .broken)
 }
+
+@Test func questionCardsAreNeverHeldOnThePanel() {
+    let dir = tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    Approvals.touchHeartbeat(in: dir)
+    for tool in ["AskUserQuestion", "ExitPlanMode"] {
+        var e = request(); e["tool_name"] = tool
+        #expect(Approvals.ask(e, in: dir, wait: 5) == nil)
+    }
+    #expect(Approvals.pending(in: dir).isEmpty)
+}

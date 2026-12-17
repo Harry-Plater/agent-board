@@ -5,7 +5,11 @@ import Foundation
 public enum HookSettings {
     /// Events the hook listens to: each tool call, the end of each turn, the end of a session
     /// (all in the background), and approval requests, which wait for the answer.
-    static let events = ["PreToolUse", "Stop", "SessionEnd", "PermissionRequest"]
+    /// PostToolUse only for the tools that wait for an answer, to see when it's given.
+    static let events = ["PreToolUse", "Stop", "SessionEnd", "PermissionRequest", "PostToolUse"]
+    static func matcher(_ event: String) -> String {
+        event == "PostToolUse" ? StepHook.asking.joined(separator: "|") : "*"
+    }
     static func waits(_ event: String) -> Bool { event == "PermissionRequest" }
     static let marker = "agentboard-hook"
 
@@ -36,7 +40,7 @@ public enum HookSettings {
             let handler: [String: Any] = waits(e)
                 ? ["type": "command", "command": command(hookPath: hookPath, event: e), "timeout": Int(Approvals.wait) + 10]
                 : ["type": "command", "command": command(hookPath: hookPath, event: e), "async": true, "timeout": 5]
-            hooks[e] = (hooks[e] as? [Any] ?? []) + [["matcher": "*", "hooks": [handler]]]
+            hooks[e] = (hooks[e] as? [Any] ?? []) + [["matcher": matcher(e), "hooks": [handler]]]
         }
         s["hooks"] = hooks
         return s

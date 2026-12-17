@@ -160,16 +160,22 @@ final class Board {
     func reload() {
         let folder = Board.home.appendingPathComponent(".claude/sessions")
         let sessions = SessionReader.read(folder: folder)
-        let g = group(sessions)
-        if g != groups { groups = g }
         var st: [String: Steps] = [:]
         for s in sessions { st[s.sessionId] = StepStore.read(s.sessionId) }
         if st != steps { steps = st }
         Approvals.touchHeartbeat()
         let r = Approvals.pending()
         if r != requests { requests = r }
+        // A reply is only awaited while the session sits idle; once you answer, it's busy again.
+        let replying = sessions.filter { !$0.busy && st[$0.sessionId]?.reply != nil }.map(\.sessionId)
+        let waiting = Set(st.filter { $0.value.question != nil }.keys).union(r.map(\.sessionId)).union(replying)
+        let g = group(sessions, waiting: waiting)
+        if g != groups { groups = g }
+        for s in sessions { if let q = st[s.sessionId]?.question { askAbout(s, q) } }
         for q in r where !announced.contains(q.id) { announce(q, sessions: sessions) }
-        announced.formIntersection(r.map(\.id))
+        // Forget answered ones, so the same question asked again notifies again.
+        let live = Set(r.map(\.id)).union(sessions.compactMap { s in st[s.sessionId]?.question.map { s.sessionId + "|" + $0 } })
+        announced.formIntersection(live)
         if let s = try? readSettings() {
             let h = HookSettings.state(s, hookPath: Board.hookPath.path,
                                        hookExists: FileManager.default.isExecutableFile(atPath: Board.hookPath.path))
@@ -183,7 +189,22 @@ final class Board {
         groups.flatMap { $0.working + $0.idle }.first { $0.sessionId == sessionId }?.name ?? "A session"
     }
 
-    func isAsking(_ s: Session) -> Bool { requests.contains { $0.sessionId == s.sessionId } }
+    func isAsking(_ s: Session) -> Bool {
+        steps[s.sessionId]?.question != nil || requests.contains { $0.sessionId == s.sessionId }
+    }
+
+    /// Sessions waiting for an answer to a question card, oldest-named first.
+    var questions: [(Session, String)] {
+        groups.flatMap(\.working).compactMap { s in steps[s.sessionId]?.question.map { (s, $0) } }
+    }
+
+    /// One notification per question.
+    private func askAbout(_ s: Session, _ q: String) {
+        let key = s.sessionId + "|" + q
+        guard !announced.contains(key) else { return }
+        announced.insert(key)
+        notify(id: key, title: "\(s.name) is asking you", body: q)
+    }
 
     /// Only ever called from the person's own click on the panel.
     func answer(_ r: ApprovalRequest, _ a: ApprovalAnswer) {
@@ -199,13 +220,18 @@ final class Board {
     /// A Mac notification; clicking it brings the panel out (see AppDelegate).
     private func announce(_ r: ApprovalRequest, sessions: [Session]) {
         announced.insert(r.id)
+        notify(id: r.id, title: "\(sessions.first { $0.sessionId == r.sessionId }?.name ?? "A session") needs approval",
+               body: r.detail)
+    }
+
+    private func notify(id: String, title: String, body: String) {
         let c = UNMutableNotificationContent()
-        c.title = "\(sessions.first { $0.sessionId == r.sessionId }?.name ?? "A session") needs approval"
-        c.body = String(r.detail.prefix(120))
+        c.title = title
+        c.body = String(body.prefix(120))
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
             guard ok else { return }   // no notifications allowed: the card on the panel still shows
-            center.add(UNNotificationRequest(identifier: r.id, content: c, trigger: nil))
+            center.add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
         }
     }
 

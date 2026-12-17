@@ -28,4 +28,6 @@ With steps on, the hook also catches Claude's approval requests. If the panel is
 
 - **Approve** answers yes, once. **Deny** answers no. **Always allow** (only when Claude offers it) adds Claude's own "don't ask again" rule.
 - Only your click answers. Nothing is ever approved automatically.
+- A session showing a question card (choices, or a plan to approve) moves to the top as "Waiting for you", with a card and a notification. Those can only be answered in the session, so the card's button opens it.
+- A session whose last message ends with a question ("Shall I merge it?") shows as "Waiting for your reply" with that question, until you answer in the session.
 - If you don't answer within 30 seconds, or the panel isn't running, the request goes to the session's normal prompt as usual.
