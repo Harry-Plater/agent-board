@@ -26,7 +26,7 @@ The drawings are in `Resources/scenes.js`; `node scripts/check-scenes.mjs` check
 
 ## Approvals
 
-With steps on, the hook also catches Claude's approval requests. If the panel is running, the request shows on it as a card with the exact command or file, and the session's figure waves. You get a Mac notification; clicking it brings the panel out.
+With steps on, the hook also catches Claude's approval requests. If the panel is running, a speech bubble with the exact command or file opens under that session's explorer. You get a Mac notification; clicking it brings the panel out. If the panel is tucked away, the explorer jumps up and down beside the tab; click him to bring the panel back.
 
 - **Approve** answers yes, once. **Deny** answers no. **Always allow** (only when Claude offers it) adds Claude's own "don't ask again" rule.
 - Only your click answers. Nothing is ever approved automatically.
