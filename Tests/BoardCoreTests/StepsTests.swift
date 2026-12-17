@@ -110,3 +110,13 @@ private var three: [String: Any] { ["items": [
     let post = ((s["hooks"] as! [String: Any])["PostToolUse"] as! [[String: Any]])[0]
     #expect(post["matcher"] as? String == "AskUserQuestion|ExitPlanMode")
 }
+
+@Test func aTurnEndingOnAQuestionWaitsForAReply() {
+    let stop = { (m: String) in StepHook.apply(["session_id": "s1", "hook_event_name": "Stop", "last_assistant_message": m], to: Steps()) }
+    #expect(stop("Done. Tests pass.\n\nShall I merge pull request 4?\n").reply == "Shall I merge pull request 4?")
+    #expect(stop("Is it OK?\n\nMerged.").reply == nil)          // only the last line counts
+    #expect(stop("**Want me to push it?**").reply == "Want me to push it?")
+    #expect(StepHook.apply(["session_id": "s1", "hook_event_name": "Stop"], to: Steps()).reply == nil)
+    // The next tool call means the reply came: it clears.
+    #expect(StepHook.apply(pre("Read", ["file_path": "/a"]), to: stop("Go?")).reply == nil)
+}

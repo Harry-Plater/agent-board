@@ -14,8 +14,10 @@ public struct Steps: Codable, Equatable, Sendable {
     public var action: String?
     /// Set while Claude waits for the person to answer a question card or approve a plan.
     public var question: String?
-    public init(plan: [PlanItem] = [], action: String? = nil, question: String? = nil) {
-        self.plan = plan; self.action = action; self.question = question
+    /// The question a finished turn ended on ("Shall I merge it?"), waiting for a reply.
+    public var reply: String?
+    public init(plan: [PlanItem] = [], action: String? = nil, question: String? = nil, reply: String? = nil) {
+        self.plan = plan; self.action = action; self.question = question; self.reply = reply
     }
 
     public var done: Int { plan.filter { $0.status == "completed" }.count }
@@ -30,13 +32,23 @@ public enum StepHook {
         if kind == "PostToolUse" { s.question = nil; return s }   // the question was answered
         guard kind == "PreToolUse", let tool = event["tool_name"] as? String else {
             s.action = nil; s.question = nil   // Stop and anything else: the turn is over
+            s.reply = kind == "Stop" ? endingQuestion(event["last_assistant_message"] as? String) : nil
             return s
         }
+        s.reply = nil
         let input = event["tool_input"] as? [String: Any] ?? [:]
         if let q = question(tool: tool, input: input) { s.question = q; return s }
         if let plan = plan(tool: tool, input: input, old: s.plan) { s.plan = plan }
         else { s.action = action(tool: tool, input: input) }
         return s
+    }
+
+    /// The last line of a message, if it is a question. Only that line is kept.
+    static func endingQuestion(_ message: String?) -> String? {
+        let last = message?.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .last { !$0.isEmpty }
+        guard let q = last?.trimmingCharacters(in: CharacterSet(charactersIn: "*_` ")), q.hasSuffix("?") else { return nil }
+        return short(q, 200)
     }
 
     /// Tools that wait for the person to answer in the session.

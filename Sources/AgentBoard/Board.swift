@@ -166,7 +166,9 @@ final class Board {
         Approvals.touchHeartbeat()
         let r = Approvals.pending()
         if r != requests { requests = r }
-        let waiting = Set(st.filter { $0.value.question != nil }.keys).union(r.map(\.sessionId))
+        // A reply is only awaited while the session sits idle; once you answer, it's busy again.
+        let replying = sessions.filter { !$0.busy && st[$0.sessionId]?.reply != nil }.map(\.sessionId)
+        let waiting = Set(st.filter { $0.value.question != nil }.keys).union(r.map(\.sessionId)).union(replying)
         let g = group(sessions, waiting: waiting)
         if g != groups { groups = g }
         for s in sessions { if let q = st[s.sessionId]?.question { askAbout(s, q) } }

@@ -135,6 +135,7 @@ struct PanelBody: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(board.groups) { g in project(g) }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.never)
@@ -193,6 +194,7 @@ struct Row: View {
     let steps: Steps?
     let asking: Bool
     @State private var hover = false
+    private var waitingReply: Bool { !asking && !session.busy && steps?.reply != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -208,13 +210,16 @@ struct Row: View {
                     Text(step).lineLimit(1).truncationMode(.tail)
                 }
                 HStack {
-                    Text(asking ? (steps?.question != nil ? "Waiting for you" : "Needs approval") : session.busy ? steps?.action ?? "Working" : "Idle")
+                    if waitingReply, let q = steps?.reply {
+                    Text(q).lineLimit(2).truncationMode(.tail)
+                }
+                Text(waitingReply ? "Waiting for your reply" : asking ? (steps?.question != nil ? "Waiting for you" : "Needs approval") : session.busy ? steps?.action ?? "Working" : "Idle")
                         .lineLimit(1).truncationMode(.tail)
                     Spacer()
                     if let s = steps, !s.plan.isEmpty { Text("\(s.done) of \(s.plan.count)").monospacedDigit() }
                 }
                 .font(.system(size: 11)).foregroundStyle(Color.muted)
-                Track(busy: session.busy, asking: asking, seed: session.sessionId.hashValue,
+                Track(busy: session.busy, asking: asking || waitingReply, seed: session.sessionId.hashValue,
                       done: steps?.done ?? 0, total: steps?.plan.count ?? 0)
                     .padding(.top, 3)
         }
