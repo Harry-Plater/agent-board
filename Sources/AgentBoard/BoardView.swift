@@ -119,6 +119,14 @@ struct PanelBody: View {
             }
             .padding(.horizontal, 10).frame(height: 28)
             Rectangle().fill(Color.rule).frame(height: 0.5)
+            if let r = board.requests.first {
+                ApprovalCard(request: r, name: board.name(of: r.sessionId), more: board.requests.count - 1) {
+                    board.answer(r, $0)
+                }
+                .id(r.id)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                Rectangle().fill(Color.rule).frame(height: 0.5)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(board.groups) { g in project(g) }
@@ -130,13 +138,16 @@ struct PanelBody: View {
         }
         .foregroundStyle(Color.ink)
         .font(.system(size: 12))
+        .animation(reduceMotion ? nil : .spring(response: 0.42 / Motion.speed, dampingFraction: 1), value: board.requests.first?.id)
     }
+
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     @ViewBuilder private func project(_ g: ProjectGroup) -> some View {
         Label(g.name, systemImage: "folder")
             .font(.system(size: 11)).foregroundStyle(Color.muted)
             .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
-        ForEach(g.working) { Row(session: $0, steps: board.steps[$0.sessionId]) }
+        ForEach(g.working) { Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0)) }
         if !g.idle.isEmpty {
             let open = board.showIdle.contains(g.name)
             Button {
@@ -148,7 +159,7 @@ struct PanelBody: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 10).padding(.vertical, 4)
-            if open { ForEach(g.idle) { Row(session: $0, steps: board.steps[$0.sessionId]).transition(.opacity) } }
+            if open { ForEach(g.idle) { Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0)).transition(.opacity) } }
         }
     }
 
@@ -176,6 +187,7 @@ struct PanelBody: View {
 struct Row: View {
     let session: Session
     let steps: Steps?
+    let asking: Bool
     @State private var hover = false
 
     var body: some View {
@@ -192,13 +204,13 @@ struct Row: View {
                     Text(step).lineLimit(1).truncationMode(.tail)
                 }
                 HStack {
-                    Text(session.busy ? steps?.action ?? "Working" : "Idle")
+                    Text(asking ? "Needs approval" : session.busy ? steps?.action ?? "Working" : "Idle")
                         .lineLimit(1).truncationMode(.tail)
                     Spacer()
                     if let s = steps, !s.plan.isEmpty { Text("\(s.done) of \(s.plan.count)").monospacedDigit() }
                 }
                 .font(.system(size: 11)).foregroundStyle(Color.muted)
-                Track(busy: session.busy, seed: session.sessionId.hashValue,
+                Track(busy: session.busy, asking: asking, seed: session.sessionId.hashValue,
                       done: steps?.done ?? 0, total: steps?.plan.count ?? 0)
                     .padding(.top, 3)
         }
@@ -211,6 +223,7 @@ struct Row: View {
 /// steps done and the figure stands there. Without one, a busy figure wanders. Idle ones stay still.
 struct Track: View {
     let busy: Bool
+    let asking: Bool
     let seed: Int
     let done: Int
     let total: Int
@@ -234,9 +247,19 @@ struct Track: View {
                             .frame(width: 1, height: 6).offset(x: x(Double(i) / Double(total)), y: 2)
                     }
                 }
-                Figure()
-                    .foregroundStyle(busy ? Color.mint : Color.line)
-                    .offset(x: 2 + at * (geo.size.width - 14), y: up ? -3 : 0)
+                Figure(waving: asking)
+                    .foregroundStyle(busy || asking ? Color.mint : Color.line)
+                    .overlay(alignment: at > 0.55 ? .topTrailing : .topLeading) {
+                        // "Help?" flips to the figure's left past the middle, so it stays inside the panel.
+                        if asking {
+                            Text("Help?").font(.system(size: 9, weight: .medium)).foregroundStyle(Color.panel)
+                                .padding(.horizontal, 4).padding(.vertical, 1)
+                                .background(Color.ink, in: Capsule())
+                                .fixedSize()
+                                .offset(x: at > 0.55 ? -12 : 12, y: -12)
+                        }
+                    }
+                    .offset(x: 2 + at * (geo.size.width - 14), y: up && !asking ? -3 : 0)
             }
         }
         .frame(height: 16)
@@ -259,12 +282,97 @@ struct Track: View {
 }
 
 struct Figure: View {
+    var waving = false
+    @State private var arm = false
+
     var body: some View {
         VStack(spacing: 1) {
             Circle().frame(width: 6, height: 6)
             Capsule().frame(width: 4, height: 8)
         }
         .frame(width: 10, height: 15)
+        .overlay(alignment: .topTrailing) {
+            if waving {
+                Capsule().frame(width: 1.5, height: 6)
+                    .rotationEffect(.degrees(arm ? 40 : -10), anchor: .bottom)
+                    .offset(x: 1, y: 4)
+            }
+        }
+        .task(id: waving) {
+            guard waving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { arm = false; return }
+            withAnimation(.easeInOut(duration: 0.35).repeatForever()) { arm = true }
+        }
+    }
+}
+
+/// One approval request. Approve is the only filled button; the person's click is the only way to answer.
+struct ApprovalCard: View {
+    let request: ApprovalRequest
+    let name: String
+    let more: Int
+    let answer: (ApprovalAnswer) -> Void
+    @State private var showAll = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("\(name) needs approval").font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Spacer()
+                TimelineView(.periodic(from: .now, by: 1)) { t in
+                    let left = max(0, Int(Approvals.wait - t.date.timeIntervalSince(request.created)))
+                    Text("\(left)s").monospacedDigit().foregroundStyle(Color.muted)
+                        .help("After this, the request goes back to the session's own prompt")
+                }
+                .font(.system(size: 11))
+            }
+            Text(request.tool.hasPrefix("mcp__") ? "Connector: " + request.tool : request.tool)
+                .font(.system(size: 11)).foregroundStyle(Color.soft)
+            Text(request.detail)
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.ink)
+                .lineLimit(showAll ? nil : 3).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if request.detail.count > 90 || request.detail.contains("\n") {
+                Button(showAll ? "Show less" : "Show all") { showAll.toggle() }
+                    .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Color.link)
+            }
+            HStack(spacing: 6) {
+                QuietButton("Deny") { answer(.deny) }
+                if request.canAlways { QuietButton("Always allow") { answer(.always) } }
+                Spacer()
+                Button { answer(.allow) } label: {
+                    Text("Approve").font(.system(size: 12, weight: .medium)).foregroundStyle(Color(hex: 0x1F1E1D))
+                        .padding(.horizontal, 12).padding(.vertical, 4)
+                        .background(Color.ink, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(PressStyle())
+            }
+            .padding(.top, 2)
+            if more > 0 { Text("\(more) more waiting").font(.system(size: 11)).foregroundStyle(Color.muted) }
+        }
+        .padding(10)
+        .frame(maxHeight: 220)
+    }
+}
+
+struct QuietButton: View {
+    let title: String
+    let action: () -> Void
+    init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 12)).foregroundStyle(Color.ink)
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.line, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// Shrinks a little while pressed.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.scaleEffect(c.isPressed ? 0.97 : 1).animation(.easeOut(duration: 0.1), value: c.isPressed)
     }
 }
 #endif

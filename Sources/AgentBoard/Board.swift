@@ -2,6 +2,7 @@
 import AppKit
 import BoardCore
 import Observation
+@preconcurrency import UserNotifications
 
 /// Sizes, in points. Matches the prototype.
 enum Size {
@@ -20,6 +21,8 @@ final class Board {
     var steps: [String: Steps] = [:]
     var hook = HookSettings.State.on
     var hookError: String?
+    var requests: [ApprovalRequest] = []
+    @ObservationIgnored private var announced: Set<String> = []
     var showIdle: Set<String> = []
 
     // Tabs: how far each sticks out (0…1), which edge it is placed for, and the end tab's x.
@@ -162,12 +165,51 @@ final class Board {
         var st: [String: Steps] = [:]
         for s in sessions { st[s.sessionId] = StepStore.read(s.sessionId) }
         if st != steps { steps = st }
+        Approvals.touchHeartbeat()
+        let r = Approvals.pending()
+        if r != requests { requests = r }
+        for q in r where !announced.contains(q.id) { announce(q, sessions: sessions) }
+        announced.formIntersection(r.map(\.id))
         if let s = try? readSettings() {
             let h = HookSettings.state(s, hookPath: Board.hookPath.path,
                                        hookExists: FileManager.default.isExecutableFile(atPath: Board.hookPath.path))
             if h != hook { hook = h }
         }
     }
+
+    // MARK: Approvals
+
+    func name(of sessionId: String) -> String {
+        groups.flatMap { $0.working + $0.idle }.first { $0.sessionId == sessionId }?.name ?? "A session"
+    }
+
+    func isAsking(_ s: Session) -> Bool { requests.contains { $0.sessionId == s.sessionId } }
+
+    /// Only ever called from the person's own click on the panel.
+    func answer(_ r: ApprovalRequest, _ a: ApprovalAnswer) {
+        do {
+            try Approvals.answer(r.id, a)
+            requests.removeAll { $0.id == r.id }
+            hookError = nil
+        } catch {
+            hookError = "Couldn't send your answer. Answer it in the session instead."
+        }
+    }
+
+    /// A Mac notification; clicking it brings the panel out (see AppDelegate).
+    private func announce(_ r: ApprovalRequest, sessions: [Session]) {
+        announced.insert(r.id)
+        let c = UNMutableNotificationContent()
+        c.title = "\(sessions.first { $0.sessionId == r.sessionId }?.name ?? "A session") needs approval"
+        c.body = String(r.detail.prefix(120))
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
+            guard ok else { return }   // no notifications allowed: the card on the panel still shows
+            center.add(UNNotificationRequest(identifier: r.id, content: c, trigger: nil))
+        }
+    }
+
+    func bringOut() { if tucked { toggle() } }
 
     // MARK: The steps hook in Claude's settings
 
