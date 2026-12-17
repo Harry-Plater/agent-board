@@ -24,7 +24,8 @@ private func askAndAnswer(_ a: ApprovalAnswer?, event: [String: Any] = request()
     Approvals.touchHeartbeat(in: dir)
     nonisolated(unsafe) var out: [String: Any]?
     let done = DispatchSemaphore(value: 0)
-    Thread { out = Approvals.ask(event, in: dir, wait: 2); done.signal() }.start()
+    nonisolated(unsafe) let e = event   // Linux's Thread wants a Sendable closure
+    Thread { out = Approvals.ask(e, in: dir, wait: 2); done.signal() }.start()
     var waited = 0
     while Approvals.pending(in: dir).isEmpty && waited < 50 { Thread.sleep(forTimeInterval: 0.02); waited += 1 }
     let req = Approvals.pending(in: dir).first
