@@ -61,12 +61,12 @@ struct BoardView: View {
             .onEnded { _ in board.dragEnded() }
     }
 
-    /// Tucked away with someone waiting: their explorer jumps up and down beside the tab.
+    /// Tucked away with someone waiting: a friend of the explorers waves beside the tab to call you over.
     private var lookout: some View {
         Button { board.toggle() } label: { SceneView(id: SceneView.lookout).contentShape(Rectangle()) }
             .buttonStyle(.plain)
-            .accessibilityLabel("A session needs you. Bring the board back")
-            .offset(x: board.sideAt == .right ? -34 : Size.panelW, y: 92)
+            .accessibilityLabel("A session needs your help. Bring the board back")
+            .offset(x: board.sideAt == .right ? -76 : Size.panelW, y: 86)
             .transition(.opacity)
     }
 

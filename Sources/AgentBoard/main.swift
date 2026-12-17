@@ -47,6 +47,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self.board.covered = !self.panel.occlusionState.contains(.visible)
             }
         }
+        // Clicking anywhere off the panel tucks it away. Global monitors only see clicks in other apps, never our own.
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.board.tuckAway() }
+        }
         UNUserNotificationCenter.current().delegate = self
         // Open at login is on by default: turned on once, the first time. Right-click turns it off.
         if !UserDefaults.standard.bool(forKey: "loginSet") {

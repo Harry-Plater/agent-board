@@ -23,7 +23,8 @@ struct Bubble<Content: View>: View {
             .background(BubbleShape(tail: tail).fill(Color.bubble))
             .overlay(BubbleShape(tail: tail).stroke(Color.bubbleEdge, lineWidth: 0.5))
             .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 4)
-            .transition(.modifier(active: Folded(amount: 0), identity: Folded(amount: 1)))
+            // Closing, SwiftUI draws the bubble whole while the rows below slide up, so it fades out at once.
+            .transition(.asymmetric(insertion: fold, removal: fold.combined(with: .opacity.animation(.easeOut(duration: 0.12)))))
             .task {
                 // He scrambles to his spot as the bubble opens, so follow him there.
                 tail = SceneEngine.shared.x(sessionId) - 10
@@ -32,6 +33,8 @@ struct Bubble<Content: View>: View {
             }
     }
 }
+
+private var fold: AnyTransition { .modifier(active: Folded(amount: 0), identity: Folded(amount: 1)) }
 
 struct BubbleShape: Shape {
     var tail: Double      // the tip, from the bubble's left edge

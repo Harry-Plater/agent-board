@@ -8,7 +8,7 @@ import ServiceManagement
 /// Sizes, in points. Matches the prototype.
 enum Size {
     static let panelW = 300.0, panelH = 520.0
-    static let margin = 34.0          // room around the panel for tabs and shadow
+    static let margin = 78.0          // room around the panel for tabs and shadow
     static let tab = 20.0, tabLong = 44.0, overlap = 10.0
     static let edgeGap = 10.0         // gap from the screen edge when open
 }
@@ -39,6 +39,8 @@ final class Board {
     @ObservationIgnored var covered = false { didSet { showScenes() } }
     /// Replies on their way: which question each was for, and when it was sent.
     private var sent: [String: (id: String, at: Date)] = [:]
+    /// Question cards answered here, by session, until the session's own file catches up (a second or so).
+    @ObservationIgnored private var answeredCards: [String: String] = [:]
     var replyError: String?
     @ObservationIgnored private var worlds: [String: String] = [:]
 
@@ -181,6 +183,8 @@ final class Board {
         self.sessions = sessions
         var st: [String: Steps] = [:]
         for s in sessions { st[s.sessionId] = StepStore.read(s.sessionId) }
+        answeredCards = answeredCards.filter { st[$0.key]?.question == $0.value }
+        for (id, _) in answeredCards { st[id]?.question = nil }
         if st != steps { steps = st }
         Approvals.touchHeartbeat()
         let r = Approvals.pending()
@@ -217,7 +221,7 @@ final class Board {
              "state": needsYou(s) ? "ask" : s.busy ? "work" : "still"]
         }, idle: idle.map { ["id": $0.sessionId, "gear": gear($0)] })
         let first = working.first(where: needsYou)
-        SceneEngine.shared.lookout(first.map(gear))
+        SceneEngine.shared.lookout(first.map(gear), tabOnRight: sideAt == .right)
         if (first != nil) != someoneWaiting { someoneWaiting = first != nil; showScenes() }
     }
 
@@ -372,7 +376,11 @@ final class Board {
     func answer(_ r: ApprovalRequest, _ answers: [String: String]?) {
         do {
             try Approvals.answer(r.id, answers)
-            if answers != nil { SceneEngine.shared.answered(r.sessionId, "allow") }
+            if answers != nil {
+                SceneEngine.shared.answered(r.sessionId, "allow")
+                // Without this the card's question would open again as a second bubble until the file catches up.
+                if let q = steps[r.sessionId]?.question { answeredCards[r.sessionId] = q; steps[r.sessionId]?.question = nil }
+            }
             requests.removeAll { $0.id == r.id }
             replyError = nil
         } catch {
@@ -426,6 +434,7 @@ final class Board {
     }
 
     func bringOut() { if tucked { toggle() } }
+    func tuckAway() { if !tucked && !dragging { toggle() } }
 
     // MARK: The steps hook in Claude's settings
 

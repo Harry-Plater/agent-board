@@ -72,7 +72,7 @@ final class SceneEngine {
     }
 
     /// The world of the session waiting for you, for the figure beside the tab; nil when none is.
-    func lookout(_ world: String?) { scenes?.invokeMethod("lookout", withArguments: [world ?? NSNull()]) }
+    func lookout(_ world: String?, tabOnRight: Bool) { scenes?.invokeMethod("lookout", withArguments: [world ?? NSNull(), tabOnRight]) }
     func mood(_ id: String, _ mood: String?) { scenes?.invokeMethod("mood", withArguments: [id, mood ?? NSNull()]) }
     func answered(_ id: String, _ answer: String) { scenes?.invokeMethod("answer", withArguments: [id, answer]) }
     func x(_ id: String) -> Double { scenes?.invokeMethod("x", withArguments: [id])?.toDouble() ?? 150 }
@@ -183,7 +183,7 @@ struct SceneView: NSViewRepresentable {
     }
     func updateNSView(_ v: Picture, context: Context) { v.id = id; v.needsDisplay = true }
     func sizeThatFits(_ size: ProposedViewSize, nsView: Picture, context: Context) -> CGSize? {
-        id == Self.lookout ? CGSize(width: 34, height: 46) : CGSize(width: 300, height: id == nil ? 56 : 58)
+        id == Self.lookout ? CGSize(width: 76, height: 58) : CGSize(width: 300, height: id == nil ? 56 : 58)
     }
 }
 #endif

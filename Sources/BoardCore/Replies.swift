@@ -54,7 +54,12 @@ public enum Replies {
         var q = question.lowercased()
         if let end = q.range(of: #"[.!:]\s+(?=[^.!:]*$)"#, options: .regularExpression) { q = String(q[end.upperBound...]) }
         guard !q.contains(" or "), yesNo.contains(where: q.hasPrefix) else { return nil }
-        let verb = openings.first(where: q.hasPrefix).flatMap { q.dropFirst($0.count).split(separator: " ").first.map(String.init) }
+        guard let opening = openings.first(where: q.hasPrefix) else {
+            // Asking how something went, not offering to do it: "Did it work?" gets "No", never "Not yet".
+            let outcome = ["work", "pass", "succeed", "fix"].contains { q.contains($0) }
+            return outcome ? ("No, something failed", "Yes, it worked") : ("No", "Yes")
+        }
+        let verb = q.dropFirst(opening.count).split(separator: " ").first.map(String.init)
         return ("Not yet", verb.map(verbs.contains) == true ? "Yes, \(verb!) it" : "Yes")
     }
 }

@@ -42,7 +42,9 @@ private let asks = event("Stop", ["last_assistant_message": "All done.\n\nShall 
     #expect(Replies.buttons(for: "Do you want me to merge PR #12 once every check passes?")?.yes == "Yes, merge it")
     #expect(Replies.buttons(for: "The tests pass. Shall I commit these changes?")?.yes == "Yes, commit it")
     #expect(Replies.buttons(for: "Should I look at the second one too?")?.yes == "Yes")
-    #expect(Replies.buttons(for: "Is that right?")?.no == "Not yet")
+    #expect(Replies.buttons(for: "Is that right?")?.no == "No")
+    #expect(Replies.buttons(for: "Did both of those work on your screen?").map { [$0.no, $0.yes] } == ["No, something failed", "Yes, it worked"])
+    #expect(Replies.buttons(for: "Want me to start on it?")?.no == "Not yet")
     #expect(Replies.buttons(for: "Should I merge it or wait?") == nil)
     #expect(Replies.buttons(for: "Which colour do you want?") == nil)
 }
