@@ -165,7 +165,7 @@ struct PanelBody: View {
         }
         .foregroundStyle(Color.ink)
         .font(.system(size: 12))
-        .animation(reduceMotion ? nil : .spring(response: 0.42 / Motion.speed, dampingFraction: 1), value: board.requests.map(\.id) + board.steps.values.compactMap(\.question).sorted())
+        .animation(reduceMotion ? nil : .spring(response: 0.42 / Motion.speed, dampingFraction: 1), value: board.bubbles)
     }
 
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -207,7 +207,7 @@ struct PanelBody: View {
 
     /// Switching steps on, or back on if the hook stopped working. Hidden while it works.
     @ViewBuilder private var footer: some View {
-        if let e = board.prError ?? board.phoneError ?? (SceneEngine.shared.failed ? "Couldn't load the scenes. Reinstall Agent Board." : nil) {
+        if let e = board.replyError ?? board.prError ?? board.phoneError ?? (SceneEngine.shared.failed ? "Couldn't load the scenes. Reinstall Agent Board." : nil) {
             Rectangle().fill(Color.rule).frame(height: 0.5)
             Text(e).font(.system(size: 11)).foregroundStyle(Color.soft)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).frame(minHeight: 28)
@@ -237,7 +237,7 @@ struct Row: View {
     private var steps: Steps? { board.steps[session.sessionId] }
     private var asking: Bool { board.isAsking(session) }
     private var pr: SessionPR? { board.prs[session.sessionId] }
-    private var waitingReply: Bool { !asking && !session.busy && steps?.reply != nil }
+    private var waitingReply: Bool { !asking && board.awaitingReply(session) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -253,11 +253,8 @@ struct Row: View {
                 if session.busy, let step = steps?.current {
                     Text(step).lineLimit(1).truncationMode(.tail)
                 }
-                if waitingReply, let q = steps?.reply {
-                    Text(q).lineLimit(2).truncationMode(.tail)
-                }
                 HStack {
-                    Text(waitingReply ? "Waiting for your reply" : asking ? (steps?.question != nil ? "Waiting for you" : "Needs approval") : session.busy ? steps?.action ?? "Working" : "Idle")
+                    Text(waitingReply ? "Waiting for your reply" : asking ? (steps?.question != nil ? "Waiting for your answer" : "Needs approval") : session.busy ? steps?.action ?? "Working" : "Idle")
                         .lineLimit(1).truncationMode(.tail)
                     Spacer()
                     if let s = steps, !s.plan.isEmpty { Text("\(s.done) of \(s.plan.count)").monospacedDigit() }
@@ -281,7 +278,14 @@ struct Row: View {
         let requests = board.requests.filter { $0.sessionId == session.sessionId }
         if let r = requests.first {
             Bubble(sessionId: session.sessionId) {
-                ApprovalAsk(request: r, more: requests.count - 1) { board.answer(r, $0) }
+                if let questions = r.questions {
+                    CardAsk(request: r, questions: questions, board: board) {
+                        board.answer(r, nil as [String: String]?)
+                        NSWorkspace.shared.open(session.openURL)
+                    }
+                } else {
+                    ApprovalAsk(request: r, more: requests.count - 1) { board.answer(r, $0) }
+                }
             }
             .id(r.id)
         } else if let q = steps?.question {
@@ -291,6 +295,17 @@ struct Row: View {
                     .padding(.top, 2).arrives(1)
             }
             .id(q)
+        } else if waitingReply, let q = steps?.reply {
+            Bubble(sessionId: session.sessionId) {
+                if let id = steps?.replyId {
+                    ReplyAsk(question: q, sessionId: session.sessionId) { board.reply($0, to: session, id) }
+                } else {   // the session started before replies were switched on
+                    Text(q).fixedSize(horizontal: false, vertical: true).arrives(0)
+                    HStack { Spacer(); BubbleButton("Open session", filled: true) { NSWorkspace.shared.open(session.openURL) } }
+                        .padding(.top, 2).arrives(1)
+                }
+            }
+            .id(steps?.replyId ?? q)
         }
     }
 }

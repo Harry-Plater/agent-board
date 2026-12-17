@@ -11,14 +11,18 @@ public enum HookSettings {
         event == "PostToolUse" ? StepHook.asking.joined(separator: "|") : "*"
     }
     static func waits(_ event: String) -> Bool { event == "PermissionRequest" }
+    /// The end-of-turn hook stays in the background until the person answers, then wakes the session.
+    static func replies(_ event: String) -> Bool { event == "Stop" }
+    public static let waitForReply = "wait-for-reply"
     static let marker = "agentboard-hook"
 
     public enum State: Equatable { case off, on, broken }
 
     /// The command Claude runs. It always succeeds, so a broken hook never shows in a session.
-    /// Only the approval hook keeps its output, which carries the answer.
+    /// Only the approval hook keeps its output, and the end-of-turn hook its exit code: they carry the answer.
     public static func command(hookPath: String, event: String = "PreToolUse") -> String {
         let quoted = "'\(hookPath.replacingOccurrences(of: "'", with: "'\\''"))'"
+        if replies(event) { return "[ -x \(quoted) ] || exit 0; exec \(quoted) \(waitForReply)" }
         return quoted + (waits(event) ? " 2>/dev/null" : " >/dev/null 2>&1") + " || true"
     }
 
@@ -36,10 +40,10 @@ public enum HookSettings {
         var s = removing(settings)
         var hooks = s["hooks"] as? [String: Any] ?? [:]
         for e in events {
-            // The approval hook waits up to 30 seconds for a click, so it can't run in the background.
-            let handler: [String: Any] = waits(e)
-                ? ["type": "command", "command": command(hookPath: hookPath, event: e), "timeout": Int(Approvals.wait) + 10]
-                : ["type": "command", "command": command(hookPath: hookPath, event: e), "async": true, "timeout": 5]
+            var handler: [String: Any] = ["type": "command", "command": command(hookPath: hookPath, event: e)]
+            if waits(e) { handler["timeout"] = 600 }   // it gives up long before this by itself
+            else if replies(e) { handler["asyncRewake"] = true; handler["timeout"] = 86400 }
+            else { handler["async"] = true; handler["timeout"] = 5 }
             hooks[e] = (hooks[e] as? [Any] ?? []) + [["matcher": matcher(e), "hooks": [handler]]]
         }
         s["hooks"] = hooks

@@ -10,5 +10,11 @@ if (event["hook_event_name"] as? String) == "PermissionRequest" {
         FileHandle.standardOutput.write(json)
     }
 } else {
-    StepStore.handle(data)
+    let waits = CommandLine.arguments.contains(HookSettings.waitForReply)
+    // Exit code 2 wakes the session and shows it what was written to the error output.
+    if let id = StepStore.handle(data, canReply: waits), let session = event["session_id"] as? String,
+       let reply = Replies.wait(id, session: session, claudeIsRunning: { getppid() != 1 }) {
+        FileHandle.standardError.write(Data(Replies.message(reply).utf8))
+        exit(2)
+    }
 }

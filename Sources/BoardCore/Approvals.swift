@@ -8,6 +8,13 @@ public struct ApprovalRequest: Codable, Equatable, Sendable, Identifiable {
     public let detail: String          // the exact command, file path or input, so it can be judged
     public let canAlways: Bool         // Claude offered a "don't ask again" rule
     public let created: Date
+    public var questions: [Question]?  // a question card, to be answered with choices or words
+
+    public struct Question: Codable, Equatable, Sendable {
+        public let text: String
+        public let choices: [String]
+        public let several: Bool       // more than one choice can be picked
+    }
 }
 
 /// The person's answer, written by the panel only when they click.
@@ -16,6 +23,8 @@ public enum ApprovalAnswer: String, Sendable { case allow, always, deny }
 public enum Approvals {
     /// How long the panel holds a request before handing it back to Claude's own prompt.
     public static let wait: TimeInterval = 30
+    /// Once the person starts answering a question card, how long it waits after their last touch.
+    public static let patience: TimeInterval = 60
     /// The panel counts as running if it touched its heartbeat this recently.
     static let alive: TimeInterval = 3
 
@@ -48,16 +57,17 @@ public enum Approvals {
                            now: () -> Date = Date.init) -> [String: Any]? {
         guard let session = event["session_id"] as? String, StepHook.fileName(session) != nil,
               let tool = event["tool_name"] as? String,
-              // Question cards ask for their own permission first; those belong in the session,
-              // where the person answers them, so never hold them on the panel.
-              !StepHook.asking.contains(tool),
+              tool != "ExitPlanMode",   // a plan needs reading, so it's approved in the session
               let beat = (try? FileManager.default.attributesOfItem(atPath: heartbeat(f).path))?[.modificationDate] as? Date,
               now().timeIntervalSince(beat) < alive else { return nil }
         let input = event["tool_input"] as? [String: Any] ?? [:]
+        let questions = tool == "AskUserQuestion" ? questions(input) : nil
+        if tool == "AskUserQuestion" && questions == nil { return nil }
         let suggestions = event["permission_suggestions"]
         let req = ApprovalRequest(id: UUID().uuidString, sessionId: session, tool: tool,
                                   detail: detail(tool: tool, input: input),
-                                  canAlways: !((suggestions as? [Any])?.isEmpty ?? true), created: now())
+                                  canAlways: !((suggestions as? [Any])?.isEmpty ?? true), created: now(),
+                                  questions: questions)
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
         guard let data = try? enc.encode(req),
               (try? data.write(to: requestFile(req.id, f), options: .atomic)) != nil else { return nil }
@@ -65,8 +75,13 @@ public enum Approvals {
             try? FileManager.default.removeItem(at: requestFile(req.id, f))
             try? FileManager.default.removeItem(at: answerFile(req.id, f))
         }
-        let end = now().addingTimeInterval(wait)
-        while now() < end {
+        while now() < max(req.created.addingTimeInterval(wait), touched(req, f)?.addingTimeInterval(patience) ?? .distantPast) {
+            if let questions, let data = try? Data(contentsOf: answerFile(req.id, f)) {
+                // Anything but a full set of answers means "I'll answer it in the session".
+                guard let answers = try? JSONDecoder().decode([String: String].self, from: data),
+                      questions.allSatisfy({ answers[$0.text] != nil }) else { return nil }
+                return output(answers, to: input)
+            }
             if let text = try? String(contentsOf: answerFile(req.id, f), encoding: .utf8),
                let answer = ApprovalAnswer(rawValue: text.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 if answer == .always && !req.canAlways { return output(.allow, suggestions: nil) }
@@ -75,6 +90,41 @@ public enum Approvals {
             Thread.sleep(forTimeInterval: 0.1)
         }
         return nil
+    }
+
+    // MARK: Question cards
+
+    /// The questions on a card, or nil if there's anything about it the panel can't show.
+    static func questions(_ input: [String: Any]) -> [ApprovalRequest.Question]? {
+        guard let all = input["questions"] as? [[String: Any]], !all.isEmpty else { return nil }
+        let read = all.compactMap { q -> ApprovalRequest.Question? in
+            guard let text = q["question"] as? String, let options = q["options"] as? [[String: Any]] else { return nil }
+            return .init(text: text, choices: options.compactMap { $0["label"] as? String }, several: q["multiSelect"] as? Bool ?? false)
+        }
+        return read.count == all.count ? read : nil
+    }
+
+    /// Lets the question tool run with the person's answers already filled in.
+    static func output(_ answers: [String: String], to input: [String: Any]) -> [String: Any] {
+        let decision: [String: Any] = ["behavior": "allow", "updatedInput": input.merging(["answers": answers]) { $1 }]
+        return ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision]]
+    }
+
+    /// When the person last touched the card; nil if they haven't. Kept as the request file's date.
+    private static func touched(_ r: ApprovalRequest, _ f: URL) -> Date? {
+        let d = (try? FileManager.default.attributesOfItem(atPath: requestFile(r.id, f).path))?[.modificationDate] as? Date
+        return d.flatMap { $0.timeIntervalSince(r.created) > 1 ? $0 : nil }
+    }
+
+    /// The person is answering: give them time to finish.
+    public static func touch(_ id: String, in f: URL = folder) {
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: requestFile(id, f).path)
+    }
+
+    /// Records the answers to a question card, or nil to hand it back to the session straight away.
+    public static func answer(_ id: String, _ answers: [String: String]?, in f: URL = folder) throws {
+        guard UUID(uuidString: id) != nil else { throw CocoaError(.fileWriteInvalidFileName) }
+        try JSONEncoder().encode(answers ?? [:]).write(to: answerFile(id, f), options: .atomic)
     }
 
     // MARK: The panel's side
@@ -90,7 +140,7 @@ public enum Approvals {
         let files = (try? FileManager.default.contentsOfDirectory(at: f, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }.compactMap { url in
             guard let r = (try? Data(contentsOf: url)).flatMap({ try? dec.decode(ApprovalRequest.self, from: $0) }) else { return nil }
-            if now.timeIntervalSince(r.created) > wait + 10 { try? FileManager.default.removeItem(at: url); return nil }
+            if now.timeIntervalSince(touched(r, f) ?? r.created) > (r.questions == nil ? wait : patience) + 10 { try? FileManager.default.removeItem(at: url); return nil }
             return r
         }.sorted { $0.created < $1.created }
     }
