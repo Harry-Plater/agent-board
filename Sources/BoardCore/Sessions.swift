@@ -64,13 +64,18 @@ public struct ProjectGroup: Equatable, Sendable, Identifiable {
 }
 
 /// Groups sessions into projects: projects with work going on first, then by name.
-/// Inside a project, sessions sort by name.
-public func group(_ sessions: [Session]) -> [ProjectGroup] {
-    let byName = { (a: Session, b: Session) in a.name.localizedStandardCompare(b.name) == .orderedAscending }
+/// Sessions waiting for the person count as working (Claude reports them as idle) and come first.
+/// Otherwise sessions sort by name.
+public func group(_ sessions: [Session], waiting: Set<String> = []) -> [ProjectGroup] {
+    let byName = { (a: Session, b: Session) in
+        let wa = waiting.contains(a.sessionId), wb = waiting.contains(b.sessionId)
+        return wa != wb ? wa : a.name.localizedStandardCompare(b.name) == .orderedAscending
+    }
+    let active = { (s: Session) in s.busy || waiting.contains(s.sessionId) }
     return Dictionary(grouping: sessions, by: \.project)
         .map { ProjectGroup(name: $0.key,
-                            working: $0.value.filter(\.busy).sorted(by: byName),
-                            idle: $0.value.filter { !$0.busy }.sorted(by: byName)) }
+                            working: $0.value.filter(active).sorted(by: byName),
+                            idle: $0.value.filter { !active($0) }.sorted(by: byName)) }
         .sorted { a, b in
             if a.working.isEmpty != b.working.isEmpty { return !a.working.isEmpty }
             return a.name.localizedStandardCompare(b.name) == .orderedAscending

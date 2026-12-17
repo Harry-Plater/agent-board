@@ -86,3 +86,27 @@ private var three: [String: Any] { ["items": [
 @Test func hookCommandQuotesThePath() {
     #expect(HookSettings.command(hookPath: "/A B/it's") == "'/A B/it'\\''s' >/dev/null 2>&1 || true")
 }
+
+@Test func questionCardsMarkTheSessionAsWaiting() {
+    let ask = pre("AskUserQuestion", ["questions": [["question": "Which colour?", "options": []]]])
+    var s = StepHook.apply(ask, to: Steps(action: "Reading x"))
+    #expect(s.question == "Which colour?" && s.action == "Reading x")
+    s = StepHook.apply(["session_id": "s1", "hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion"], to: s)
+    #expect(s.question == nil)
+    s = StepHook.apply(pre("ExitPlanMode", [:]), to: s)
+    #expect(s.question == "Approve the plan?")
+    #expect(StepHook.apply(["session_id": "s1", "hook_event_name": "Stop"], to: s).question == nil)
+}
+
+@Test func waitingSessionsCountAsWorkingAndComeFirst() {
+    let idle = { (n: String) in Session(pid: 1, sessionId: n, name: n, cwd: "/p/Shop", busy: false, hostSessionId: nil) }
+    let g = group([idle("a"), idle("b"), Session(pid: 1, sessionId: "c", name: "c", cwd: "/p/Shop", busy: true, hostSessionId: nil)],
+                  waiting: ["b"])
+    #expect(g[0].working.map(\.name) == ["b", "c"] && g[0].idle.map(\.name) == ["a"])
+}
+
+@Test func answeredQuestionsAreWatchedOnlyForAskingTools() {
+    let s = HookSettings.adding([:], hookPath: "/A/agentboard-hook")
+    let post = ((s["hooks"] as! [String: Any])["PostToolUse"] as! [[String: Any]])[0]
+    #expect(post["matcher"] as? String == "AskUserQuestion|ExitPlanMode")
+}
