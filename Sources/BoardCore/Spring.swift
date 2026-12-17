@@ -1,6 +1,6 @@
 import Foundation
 
-/// Harry's motion values (my-motion-style): speed 0.75, give 0.3.
+/// The motion values: speed 0.75, give 0.3.
 public enum Motion {
     public static let speed = 0.75
     /// Seconds a spring takes to settle, before the speed setting.

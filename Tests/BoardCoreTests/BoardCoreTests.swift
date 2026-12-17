@@ -9,9 +9,9 @@ private func json(_ name: String, cwd: String, status: String = "idle", host: St
 }
 
 @Test func worktreesGroupUnderTheirProject() {
-    let s = SessionReader.parse(json("7d", cwd: "/Users/h/Desktop/Claude/A1 Sports/.claude/worktrees/jolly-abc"))!
-    #expect(s.project == "A1 Sports")
-    #expect(SessionReader.parse(json("x", cwd: "/Users/h/Stock Watch"))!.project == "Stock Watch")
+    let s = SessionReader.parse(json("7d", cwd: "/Users/me/Code/Shop/.claude/worktrees/jolly-abc"))!
+    #expect(s.project == "Shop")
+    #expect(SessionReader.parse(json("x", cwd: "/Users/me/Notes App"))!.project == "Notes App")
 }
 
 @Test func busyStatusAndLinks() {
@@ -23,8 +23,8 @@ private func json(_ name: String, cwd: String, status: String = "idle", host: St
 }
 
 @Test func emptyNameFallsBackToFolder() {
-    let s = SessionReader.parse(json("", cwd: "/Users/h/Stock Watch"))!
-    #expect(s.name == "Stock Watch")
+    let s = SessionReader.parse(json("", cwd: "/Users/me/Notes App"))!
+    #expect(s.name == "Notes App")
 }
 
 @Test func junkIsIgnored() {
