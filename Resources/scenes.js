@@ -105,6 +105,7 @@ class Explorer {
   get headY() { return this.y - 9 * this.s * cos(this.rot); }
   get headX() { return this.x + 9 * this.s * sin(this.rot); }
   draw(c, t, extra) {
+    if (!this.p) return;                                       // not placed until the first tick
     const p = this.p, col = this.col, far = mix(col, "#1A1A19", .34);
     const limb = (a, b, l, from, w, k) => { const m = [from[0] + sin(a) * l, from[1] + cos(a) * l], e = [m[0] + sin(b) * l, m[1] + cos(b) * l]; seg(c, [from, m, e], k, w); return e; };
     c.save(); c.translate(this.x, this.y); c.rotate(this.rot); c.scale(this.dir * this.s, this.s);

@@ -66,7 +66,8 @@ for (const gear of gears) {
 
 // Camp: the first lot are sitting down, a new one walks in, more than seven fit by leaving the rest out.
 const { Scenes: S, camp } = load(), idle = n => Array.from({ length: n }, (_, i) => ({ id: "s" + i, gear: gears[i % gears.length] }));
-S.sync([], idle(2)); S.tick(0.03); assert.ok(camp.who.every(w => w.wx === w.r.x));
+S.sync([{ id: "a", gear: "sea", done: 1, total: 4, state: "work" }], idle(2)); S.draw("a"); checkDrawing(S, null, "before the first tick");
+S.tick(0.03); assert.ok(camp.who.every(w => w.wx === w.r.x));
 S.sync([], idle(3)); assert.equal(camp.who[2].wx, 312);
 for (const n of [12, 4, 0, 1]) { S.sync([], idle(n)); for (let f = 0; f < 900; f++) { S.tick(1 / 30); checkDrawing(S, null, `camp ${n}`); } assert.equal(camp.who.length, Math.min(n, 7)); }
 console.log("Scenes: all checks passed");
