@@ -2,6 +2,7 @@
 import AppKit
 import BoardCore
 import Observation
+import ServiceManagement
 @preconcurrency import UserNotifications
 
 /// Sizes, in points. Matches the prototype.
@@ -22,6 +23,11 @@ final class Board {
     var hook = HookSettings.State.on
     var hookError: String?
     var requests: [ApprovalRequest] = []
+    var prs: [String: SessionPR] = [:]
+    var prError: String?
+    @ObservationIgnored private var lastPRCheck = Date.distantPast
+    @ObservationIgnored private var checkingPRs = false
+    @ObservationIgnored private var sessions: [Session] = []
     @ObservationIgnored private var announced: Set<String> = []
     var showIdle: Set<String> = []
 
@@ -160,6 +166,7 @@ final class Board {
     func reload() {
         let folder = Board.home.appendingPathComponent(".claude/sessions")
         let sessions = SessionReader.read(folder: folder)
+        self.sessions = sessions
         var st: [String: Steps] = [:]
         for s in sessions { st[s.sessionId] = StepStore.read(s.sessionId) }
         if st != steps { steps = st }
@@ -169,17 +176,80 @@ final class Board {
         // A reply is only awaited while the session sits idle; once you answer, it's busy again.
         let replying = sessions.filter { !$0.busy && st[$0.sessionId]?.reply != nil }.map(\.sessionId)
         let waiting = Set(st.filter { $0.value.question != nil }.keys).union(r.map(\.sessionId)).union(replying)
+            .union(prs.keys)   // a session with an open pull request isn't done yet
         let g = group(sessions, waiting: waiting)
         if g != groups { groups = g }
         for s in sessions { if let q = st[s.sessionId]?.question { askAbout(s, q) } }
+        if Date().timeIntervalSince(lastPRCheck) > 30 { checkPRs() }
         for q in r where !announced.contains(q.id) { announce(q, sessions: sessions) }
         // Forget answered ones, so the same question asked again notifies again.
         let live = Set(r.map(\.id)).union(sessions.compactMap { s in st[s.sessionId]?.question.map { s.sessionId + "|" + $0 } })
-        announced.formIntersection(live)
+        announced = announced.filter { live.contains($0) || $0.hasPrefix("fail|") || $0.hasPrefix("ready|") }
         if let s = try? readSettings() {
             let h = HookSettings.state(s, hookPath: Board.hookPath.path,
                                        hookExists: FileManager.default.isExecutableFile(atPath: Board.hookPath.path))
             if h != hook { hook = h }
+        }
+    }
+
+    // MARK: Open at login
+
+    var openAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+    var loginNeedsApproval: Bool { SMAppService.mainApp.status == .requiresApproval }
+
+    func setOpenAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            hookError = nil
+        } catch {
+            hookError = on ? "Couldn't turn on open at login." : "Couldn't turn off open at login."
+        }
+    }
+
+    // MARK: Pull requests
+
+    /// Asks GitHub about each session's pull request, at most every 30 seconds, off the main thread.
+    private func checkPRs() {
+        guard !checkingPRs else { return }
+        checkingPRs = true
+        lastPRCheck = Date()
+        let list = sessions.map { (id: $0.sessionId, cwd: $0.cwd) }, known = prs
+        Task.detached {
+            let result = PullRequestWatch.check(list, known: known)
+            await MainActor.run {
+                self.checkingPRs = false
+                self.prError = result.error
+                self.notifyChanges(old: known, result)
+                if result.prs != self.prs { self.prs = result.prs }
+            }
+        }
+    }
+
+    /// Notifies only when something needs the person: checks that failed (not Vercel's daily limit),
+    /// a pull request ready while its session waits for a yes, and a merge.
+    private func notifyChanges(old: [String: SessionPR], _ r: PullRequestWatch.Result) {
+        let name = { (id: String) in self.sessions.first { $0.sessionId == id }?.name ?? "A session" }
+        for (id, sp) in r.prs {
+            let n = sp.pr.number
+            switch sp.pr.checks {
+            case let .failed(names):
+                let key = "fail|\(sp.repo)#\(n)|\(names)"
+                if old[id]?.pr.checks != sp.pr.checks && !announced.contains(key) {
+                    announced.insert(key)
+                    notify(id: key, title: "Checks failed on PR #\(n)", body: "\(name(id)): \(names.joined(separator: ", "))")
+                }
+            case .passed:
+                let key = "ready|\(sp.repo)#\(n)"
+                let waitingForYes = steps[id]?.reply != nil && sessions.first { $0.sessionId == id }?.busy == false
+                if waitingForYes && !announced.contains(key) {
+                    announced.insert(key)
+                    notify(id: key, title: "PR #\(n) is ready to merge", body: "\(name(id)) is waiting for your yes")
+                }
+            default: break
+            }
+        }
+        for (id, n) in r.merged {
+            notify(id: "merged|\(id)|\(n)", title: "PR #\(n) merged", body: name(id))
         }
     }
 

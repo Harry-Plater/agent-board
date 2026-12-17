@@ -1,6 +1,7 @@
 #if canImport(AppKit)
 import AppKit
 import BoardCore
+import ServiceManagement
 import SwiftUI
 
 extension Color {
@@ -31,6 +32,11 @@ struct BoardView: View {
         .gesture(drag)
         .contextMenu {
             if board.hook != .off { Button("Turn off steps") { board.setHook(on: false) } }
+            if board.loginNeedsApproval {
+                Button("Open at login: allow in System Settings") { SMAppService.openSystemSettingsLoginItems() }
+            } else {
+                Toggle("Open at login", isOn: Binding(get: { board.openAtLogin }, set: { board.setOpenAtLogin($0) }))
+            }
             Button("Quit Agent Board") { NSApp.terminate(nil) }
         }
     }
@@ -152,7 +158,7 @@ struct PanelBody: View {
         Label(g.name, systemImage: "folder")
             .font(.system(size: 11)).foregroundStyle(Color.muted)
             .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
-        ForEach(g.working) { Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0)) }
+        ForEach(g.working) { Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0), pr: board.prs[$0.sessionId]) }
         if !g.idle.isEmpty {
             let open = board.showIdle.contains(g.name)
             Button {
@@ -164,12 +170,17 @@ struct PanelBody: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 10).padding(.vertical, 4)
-            if open { ForEach(g.idle) { Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0)).transition(.opacity) } }
+            if open { ForEach(g.idle) { Row(session: $0, steps: board.steps[$0.sessionId], asking: board.isAsking($0), pr: board.prs[$0.sessionId]).transition(.opacity) } }
         }
     }
 
     /// Switching steps on, or back on if the hook stopped working. Hidden while it works.
     @ViewBuilder private var footer: some View {
+        if let e = board.prError {
+            Rectangle().fill(Color.rule).frame(height: 0.5)
+            Text(e).font(.system(size: 11)).foregroundStyle(Color.soft)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).frame(minHeight: 28)
+        }
         if board.hook != .on || board.hookError != nil {
             Rectangle().fill(Color.rule).frame(height: 0.5)
             HStack(spacing: 4) {
@@ -193,6 +204,7 @@ struct Row: View {
     let session: Session
     let steps: Steps?
     let asking: Bool
+    let pr: SessionPR?
     @State private var hover = false
     private var waitingReply: Bool { !asking && !session.busy && steps?.reply != nil }
 
@@ -219,12 +231,29 @@ struct Row: View {
                     if let s = steps, !s.plan.isEmpty { Text("\(s.done) of \(s.plan.count)").monospacedDigit() }
                 }
                 .font(.system(size: 11)).foregroundStyle(Color.muted)
+                if let pr {
+                    Button { NSWorkspace.shared.open(pr.pr.url) } label: {
+                        Text(pr.pr.checks.line(pr.pr.number)).lineLimit(1).truncationMode(.tail)
+                            .foregroundStyle(prColour(pr.pr.checks))
+                    }
+                    .buttonStyle(.plain).font(.system(size: 11))
+                    .help("Open the pull request on GitHub")
+                }
                 Track(busy: session.busy, asking: asking || waitingReply, seed: session.sessionId.hashValue,
                       done: steps?.done ?? 0, total: steps?.plan.count ?? 0)
                     .padding(.top, 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 5)
+    }
+}
+
+/// Colour only where it needs attention: red-ish for failed, mint when ready.
+func prColour(_ c: Checks) -> Color {
+    switch c {
+    case .failed: return Color(hex: 0xF09595)
+    case .passed: return .mint
+    default: return .soft
     }
 }
 
